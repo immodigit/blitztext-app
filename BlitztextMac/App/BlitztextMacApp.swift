@@ -34,6 +34,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             NSApp.terminate(nil)
             return
         }
+        if let files = ForkFileCheck.files {
+            NSApp.setActivationPolicy(.prohibited)
+            Task {
+                await ForkFileCheck.run(files, appState: appState)
+                NSApp.terminate(nil)
+            }
+            return
+        }
         if let file = MacMeetingCheck.file {
             NSApp.setActivationPolicy(.prohibited)
             Task {
@@ -148,6 +156,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self?.menuBarStatusController.showsNewBadge = unseen
         }
         menuBarStatusController.showsNewBadge = appState.hasUnseenWhatsNew
+        FileProgress.shared.onChange = { [weak self] percent in
+            self?.menuBarStatusController.progressText = percent
+            self?.statusItem.length = percent == nil ? NSStatusItem.squareLength : NSStatusItem.variableLength
+        }
         appState.hotkeyService.start()
         appState.appUpdateService.startIfConfigured()
 
@@ -239,8 +251,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     /// Fork: mehrere Dateien nacheinander, Text- und Untertiteldatei neben jedem Original.
     private func transcribeFinderFiles(_ files: [URL]) {
-        AudioFileQueue.shared.add(files, appState: appState)
-        appState.page = .audioFile
+        AudioFileQueue.shared.add(files, writesFiles: true, appState: appState)
         showPopover()
     }
 
@@ -260,11 +271,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         panel.message = L("Sprachmemo, WhatsApp-Sprachnachricht oder andere Audiodatei w\u{00E4}hlen")
         panel.prompt = L("Transkribieren")
         panel.allowedContentTypes = [.audio, .movie]
-        panel.allowsMultipleSelection = false
+        panel.allowsMultipleSelection = true
         panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
         panel.canChooseDirectories = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        transcribeAudioFile(url)
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        AudioFileQueue.shared.add(panel.urls, writesFiles: false, appState: appState)
+        showPopover()
     }
 
     /// The settings in a window of their own. Blitztext stays a menu bar app: the window is
@@ -366,12 +378,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             alert.informativeText = error.localizedDescription
             alert.runModal()
         }
-    }
-
-    private func transcribeAudioFile(_ url: URL) {
-        appState.audioFile.transcribe(url, appState: appState)
-        appState.page = .audioFile
-        showPopover()
     }
 
     private static func isAudioFile(_ url: URL) -> Bool {
@@ -556,6 +562,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             default:
                 // Keep a running file transcription visible for the next opening.
                 if appState.page == .audioFile, appState.audioFile.isWorking { break }
+                if appState.page == .meeting, AudioFileQueue.shared.isRunning { break }
                 appState.page = .main
             }
         }
@@ -1288,6 +1295,9 @@ enum MacSnapshots {
             renderMeetingPages(appState: appState, appearance: appearance, mode: mode, to: folder)
             for (name, view) in ForkSnapshots.views() {
                 capture(view.padding(16).frame(width: MenuBarView.width).background(BlitztextTheme.page), appearance: appearance, to: folder.appendingPathComponent("\(mode)-\(name).png"))
+            }
+            ForkSnapshots.filePages(appState: appState) { view, name in
+                capture(view, appearance: appearance, to: folder.appendingPathComponent("\(mode)-\(name).png"))
             }
             // The settings window, once per area. "Modi" holds the built-in modes, the own
             // modes with one open, and the rules, so it gets more height.

@@ -41,6 +41,58 @@ enum ForkSnapshots {
         ]
     }
 
+    /// Eine Datei unterwegs: Meetingseite, Hauptseite und Menüleiste, dann eine einzelne Stimme
+    /// und eine Datei ohne Trennung.
+    static func filePages(appState: AppState, capture: (AnyView, String) -> Void) {
+        let before = appState.page
+        defer {
+            FileProgress.shared.preview(nil)
+            AudioFileQueue.shared.preview(current: nil)
+            appState.meeting.preview(.idle)
+            appState.audioFile.close()
+            appState.page = before
+        }
+        let url = URL(fileURLWithPath: "/tmp/Gespräch mit Hausverwaltung.m4a")
+        let job = AudioFileQueue.Job(url: url, writesFiles: true)
+        AudioFileQueue.shared.preview(current: job, waiting: [job, job])
+        FileProgress.shared.preview(0.427)
+        appState.meeting.preview(.processing("Stimmen werden erkannt ..."))
+        appState.meetingEntry = .start
+        for (page, name) in [(PopoverPage.meeting, "fork-file-progress"), (.main, "fork-file-progress-main")] {
+            appState.page = page
+            capture(AnyView(MenuBarView(appState: appState)), name)
+        }
+        if let image = menuBar(FileProgress.shared.percentText) {
+            capture(AnyView(Image(nsImage: image).padding(12).background(Color.gray.opacity(0.35))), "fork-menubar")
+        }
+
+        FileProgress.shared.preview(nil)
+        appState.meeting.preview(.idle)
+        appState.page = .audioFile
+        var record = MeetingRecord(id: UUID(), createdAt: Date(), title: "Sprachnachricht", duration: 42, status: .done)
+        record.turns = [MeetingTurn(speaker: 1, start: 0, text: "Ich bin um drei da.")]
+        AudioFileQueue.shared.preview(current: nil)
+        appState.audioFile.showSingleVoice(record, text: "Ich bin um drei da.", fileName: url.lastPathComponent, appState: appState)
+        capture(AnyView(MenuBarView(appState: appState)), "fork-file-single")
+        AudioFileQueue.shared.preview(current: nil, notSeparated: (job, FileEvaluation.plainReason(blocker: nil, isRecordingMeeting: true) ?? ""))
+        capture(AnyView(MenuBarView(appState: appState)), "fork-file-plain")
+    }
+
+    private static func menuBar(_ percent: String?) -> NSImage? {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        defer { NSStatusBar.system.removeStatusItem(item) }
+        guard let button = item.button else { return nil }
+        let controller = MenuBarStatusController()
+        controller.attach(to: button)
+        controller.progressText = percent
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        guard let bitmap = button.bitmapImageRepForCachingDisplay(in: button.bounds) else { return nil }
+        button.cacheDisplay(in: button.bounds, to: bitmap)
+        let image = NSImage(size: button.bounds.size)
+        image.addRepresentation(bitmap)
+        return image
+    }
+
     private static func permissionHelper(hasProtectionOverride: Bool, isDone: Bool = false) -> PermissionHelperView {
         let model = PermissionHelperPanel.Model()
         model.instructions = PermissionHelper.instructions(hasProtectionOverride: hasProtectionOverride)

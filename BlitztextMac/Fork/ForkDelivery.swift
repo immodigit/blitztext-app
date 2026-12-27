@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import Observation
 
 /// Was der Fork nach einem fertigen Text zusätzlich tut: an den Webhook schicken, Text- und
 /// Untertiteldateien neben die Quelle legen.
@@ -31,11 +30,18 @@ enum ForkDelivery {
            let words = try? await ParakeetTranscriber.shared.transcribeWords(audioURL: wav, language: language) {
             cues = SubtitleCueBuilder.cues(from: words)
         }
-        if writesFiles {
-            AudioFileQueue.shared.written(write(text, nextTo: source, ext: "txt"))
+        await fileFinished(source: source, text: text, cues: cues, language: language, meetingID: nil)
+    }
+
+    /// Legt Text und Untertitel neben die Quelle und schickt sie an den Webhook, je nach Einstellung.
+    static func fileFinished(source: URL, text: String, cues: [SubtitleCue], language: String, meetingID: UUID?) async {
+        if AudioFileQueue.shared.writesFiles(for: source) {
+            let textFile = write(text, nextTo: source, ext: "txt")
+            AudioFileQueue.shared.written(textFile)
+            if let textFile, let meetingID { textFiles[meetingID] = (textFile, text) }
             if !cues.isEmpty { AudioFileQueue.shared.written(write(SubtitleFormatter.srt(from: cues), nextTo: source, ext: "srt")) }
         }
-        if sends {
+        if ForkSettings.shared.webhook.sendsAutomatically(.voiceMessage) {
             let metadata = await AudioMetadataReader.read(from: source)
             await deliver(WebhookPayload(
                 source: .voiceMessage, workflow: nil, text: text, language: language, transcription: .local,
@@ -43,6 +49,19 @@ enum ForkDelivery {
                 durationSeconds: metadata.durationSeconds, segments: cues, appVersion: WebhookService.appVersion
             ))
         }
+    }
+
+    /// Die .txt je Gespräch aus dieser Sitzung und was darin steht.
+    private static var textFiles: [UUID: (url: URL, content: String)] = [:]
+
+    /// Eine Stimme hat einen Namen bekommen: Er steht dann auch in der .txt.
+    static func namesChanged(in record: MeetingRecord) {
+        guard let file = textFiles[record.id], FileEvaluation.isConversation(record) else { return }
+        let text = FileEvaluation.text(of: record)
+        guard text != file.content,
+              FileEvaluation.mayRewrite(onDisk: try? String(contentsOf: file.url, encoding: .utf8), written: file.content),
+              (try? text.write(to: file.url, atomically: true, encoding: .utf8)) != nil else { return }
+        textFiles[record.id] = (file.url, text)
     }
 
     private static func deliver(_ payload: WebhookPayload) async {
@@ -66,56 +85,6 @@ enum ForkDelivery {
             if (try? content.write(to: target, atomically: true, encoding: .utf8)) != nil { return target }
         }
         return nil
-    }
-}
-
-/// Mehrere Dateien aus dem Finder nacheinander transkribieren. Zu jeder entsteht eine .txt
-/// neben dem Original und, mit Parakeet, eine .srt.
-@Observable
-@MainActor
-final class AudioFileQueue {
-    static let shared = AudioFileQueue()
-
-    private(set) var waiting: [URL] = []
-    @ObservationIgnored private var fromFinder: Set<URL> = []
-    @ObservationIgnored private var outputs: [URL] = []
-    @ObservationIgnored private var failures: [String] = []
-    @ObservationIgnored private var runner: Task<Void, Never>?
-
-    func add(_ urls: [URL], appState: AppState) {
-        waiting += urls
-        fromFinder.formUnion(urls)
-        guard runner == nil else { return }
-        runner = Task {
-            let count = { self.waiting.count }
-            var total = 0
-            while count() > 0 {
-                let url = waiting.removeFirst()
-                total += 1
-                await appState.audioFile.transcribeAndWait(url, appState: appState)
-                if case .failed(let message) = appState.audioFile.phase {
-                    failures.append("\(url.lastPathComponent): \(message)")
-                }
-                fromFinder.remove(url)
-            }
-            // Fehler im Stapel nicht hinter der letzten Datei verstecken.
-            if total > 1, !failures.isEmpty {
-                appState.audioFile.showFailure(
-                    "\(total - failures.count) erfolgreich, \(failures.count) fehlgeschlagen:\n" + failures.joined(separator: "\n"),
-                    title: "Stapel"
-                )
-            }
-            if !outputs.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(outputs) }
-            outputs = []
-            failures = []
-            runner = nil
-        }
-    }
-
-    func writesFiles(for url: URL) -> Bool { fromFinder.contains(url) }
-
-    func written(_ url: URL?) {
-        if let url { outputs.append(url) }
     }
 }
 

@@ -53,10 +53,11 @@ actor SpeakerDiarizer {
 
     /// Speaker turns in time order. Consecutive segments of the same speaker are
     /// merged, and speakers are numbered by first appearance (1, 2, ...).
-    func turns(in audioURL: URL) async throws -> [SpeakerTurn] {
+    /// - Parameter progress: `(done, total)` per chunk, for the progress bar of the fork.
+    func turns(in audioURL: URL, progress: (@Sendable (Int, Int) -> Void)? = nil) async throws -> [SpeakerTurn] {
         try await prepare()
         guard let manager else { return [] }
-        let result = try await manager.process(audioURL)
+        let result = try await manager.process(audioURL, progressCallback: progress)
 
         var numbers: [String: Int] = [:]
         var turns: [SpeakerTurn] = []

@@ -32,3 +32,5 @@ targets:
       - path: Fork/SubtitleFormatter.swift
       - path: Fork/LegacyShortcuts.swift
       - path: Fork/PermissionHelper.swift
+      - path: Fork/FileEvaluation.swift
+      - path: Fork/EvaluationProgress.swift

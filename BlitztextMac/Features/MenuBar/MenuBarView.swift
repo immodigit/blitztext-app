@@ -344,6 +344,7 @@ struct MenuBarView: View {
                         Text("L\u{00E4}uft weiter, auch wenn das Men\u{00FC} zu ist.")
                             .font(.ui(11.5))
                             .foregroundStyle(.secondary)
+                        FileProgressBar()
                     }
                     Spacer(minLength: 4)
                     Button("\u{00D6}ffnen") {
@@ -572,7 +573,7 @@ struct MenuBarView: View {
                     .fixedSize()
             }
             .buttonStyle(.glassAction)
-            .help("Sprachmemo oder WhatsApp-Sprachnachricht transkribieren. Du kannst Dateien auch auf das Blitztext-Symbol im Finder ziehen. Aufnahmen mit mehreren Personen wertet \u{201E}Meetings\u{201C} aus.")
+            .help(Text(verbatim: "Audio oder Video transkribieren, getrennt nach Personen. Du kannst Dateien auch auf das Blitztext-Symbol im Finder ziehen."))
 
             Button {
                 appState.page = .history

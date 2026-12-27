@@ -113,6 +113,8 @@ actor ParakeetTranscriber {
     private static func decode(_ audioURL: URL, with manager: AsrManager, language: String) async throws -> ASRResult {
         let hint = languageHint(language)
         let layers = await manager.decoderLayerCount
+        let progress = await FileProgress.follow(manager)
+        defer { progress?.cancel() }
         return try await ParakeetScriptHint.decode(hint: hint, hintIsLatin: hint?.script == .latin, text: \.text) { hint in
             var decoderState = TdtDecoderState.make(decoderLayers: layers)
             return try await manager.transcribe(audioURL, decoderState: &decoderState, language: hint)

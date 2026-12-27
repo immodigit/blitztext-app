@@ -25,7 +25,10 @@ final class MeetingController {
     }
 
     private(set) var phase: Phase = .idle {
-        didSet { onPhaseChange?() }
+        didSet {
+            if !isProcessing { FileProgress.shared.end(.meeting) }
+            onPhaseChange?()
+        }
     }
     private(set) var audioLevel: Float = 0
     /// The running recording includes the Mac's sound, so it must not be muted.
@@ -433,6 +436,7 @@ final class MeetingController {
         evaluation += 1
         let current = evaluation
         phase = .processing(L("Datei wird vorbereitet ..."))
+        FileProgress.shared.begin(.meeting, stage: .preparing, plan: .init(duration: 0, summarizes: settingsProvider().summarizes))
         isPreparingFile = true
 
         processingTask = Task {
@@ -477,6 +481,7 @@ final class MeetingController {
         evaluation += 1
         let current = evaluation
         phase = .processing(L("Wird transkribiert ..."))
+        FileProgress.shared.begin(.meeting, stage: .transcribing, plan: .init(duration: record.duration, summarizes: settings.summarizes))
 
         processingTask = Task {
             // A long evaluation must not stall because the Mac went to sleep.
@@ -508,6 +513,7 @@ final class MeetingController {
                     audioURL: record.audioURL,
                     language: settings.language
                 )
+                AudioFileQueue.shared.heard(words)
                 try Task.checkCancellation()
 
                 let paragraphs: [SpeakerAlignment.Paragraph]
@@ -534,13 +540,14 @@ final class MeetingController {
                 }
 
                 update(.processing(L("Stimmen werden erkannt ...")))
+                FileProgress.shared.enter(.separating, .meeting)
                 do {
                     if let system {
-                        let detected = try await SpeakerDiarizer.shared.turns(in: system.wav)
+                        let detected = try await SpeakerDiarizer.shared.turns(in: system.wav, progress: FileProgress.separated)
                         // Fork: Stimmprofile.
                         turns = await MeetingVoices.shared.unified(detected, words: system.words, audioURL: system.wav, meetingID: record.id)
                     } else {
-                        let detected = try await SpeakerDiarizer.shared.turns(in: record.audioURL)
+                        let detected = try await SpeakerDiarizer.shared.turns(in: record.audioURL, progress: FileProgress.separated)
                         turns = await MeetingVoices.shared.unified(detected, words: words, audioURL: record.audioURL, meetingID: record.id)
                     }
                 } catch {
@@ -587,7 +594,8 @@ final class MeetingController {
                 record.applySpeakerMarks(turns: markTurns, ignoring: unnamed)
                 MeetingVoices.shared.applyNames(to: &record)
 
-                if settings.summarizes {
+                if settings.summarizes, !AudioFileQueue.shared.skipsSummary(record) {
+                    FileProgress.shared.enter(.summarizing, .meeting)
                     let model = LocalModelStore.shared.preferredInstalled
                     update(.processing(model.map { L("Wird zusammengefasst (\($0.name), lokal) ...") } ?? L("Wird zusammengefasst ...")))
                     await summarize(&record)
@@ -752,6 +760,7 @@ final class MeetingController {
         guard var record = store.meeting(id: meetingID) else { return }
         record.speakerNames[speaker] = name.trimmingCharacters(in: .whitespacesAndNewlines)
         store.upsert(record)
+        ForkDelivery.namesChanged(in: record)
     }
 
     func rename(meeting meetingID: UUID, to name: String) {

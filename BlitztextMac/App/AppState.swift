@@ -235,6 +235,7 @@ final class AppState {
         #if DEBUG
         UserDefaults.standard.string(forKey: "BlitztextSnapshotDir") != nil
             || UserDefaults.standard.string(forKey: "BlitztextMeetingCheck") != nil
+            || UserDefaults.standard.string(forKey: "BlitztextFileCheck") != nil
         #else
         false
         #endif
@@ -282,7 +283,8 @@ final class AppState {
         meeting.onPhaseChange = { [unowned self] in self.publishMenuBarStatus() }
         meeting.onEvaluationEnd = { [unowned self] result in
             // With the menu open the result is on screen already.
-            guard !self.isPopoverShown else { return }
+            // Fork: Dateien meldet `AudioFileQueue` selbst.
+            guard !self.isPopoverShown, !AudioFileQueue.shared.isSeparating else { return }
             switch result {
             case .success(let record): MeetingNotifier.finished(record)
             case .failure(let failure): MeetingNotifier.failed(failure.message)
@@ -829,6 +831,7 @@ final class AppState {
     }
 
     func copyToClipboard(_ text: String) {
+        guard !Self.isToolRun else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }

@@ -27,6 +27,14 @@ final class MenuBarStatusController {
         }
     }
 
+    /// Fork: „42 %“ neben dem Blitz, solange eine Datei oder ein Meeting ausgewertet wird.
+    var progressText: String? {
+        didSet {
+            guard oldValue != progressText else { return }
+            renderCurrentStatus()
+        }
+    }
+
     func attach(to button: NSStatusBarButton) {
         self.button = button
         button.imagePosition = .imageOnly
@@ -81,10 +89,15 @@ final class MenuBarStatusController {
         }
         button.image = image
         button.image?.isTemplate = true
+        button.imagePosition = progressText == nil ? .imageOnly : .imageLeading
+        button.attributedTitle = NSAttributedString(
+            string: progressText.map { " \($0)" } ?? "",
+            attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)]
+        )
         // A running meeting turns the symbol red, so it stands out next to the microphone
         // indicator that other apps keep on as well.
         button.contentTintColor = currentStatus == .meeting ? .systemRed : nil
-        button.toolTip = tooltip(for: currentStatus)
+        button.toolTip = progressText.map { "Blitztext wertet aus: \($0)" } ?? tooltip(for: currentStatus)
     }
 
     private func tooltip(for status: MenuBarStatus) -> String {
