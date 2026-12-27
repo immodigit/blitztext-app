@@ -178,21 +178,7 @@ private enum MenuBarStatusIconRenderer {
     }
 
     private static func drawBaseIcon(in bounds: CGRect, status: MenuBarStatus, frame: Int) {
-        let stripeWidths: [CGFloat] = [12, 10, 8, 6]
-        let stripeHeight: CGFloat = 2
-        let stripeSpacing: CGFloat = 1.6
-        let totalHeight = (CGFloat(stripeWidths.count) * stripeHeight) + (CGFloat(stripeWidths.count - 1) * stripeSpacing)
-        let originY = bounds.midY - (totalHeight / 2)
-        let baseAlpha = baseAlphaValues(for: status, frame: frame)
-
-        for (index, width) in stripeWidths.enumerated() {
-            let x = bounds.midX - (width / 2)
-            let y = originY + CGFloat(index) * (stripeHeight + stripeSpacing)
-            let rect = CGRect(x: x, y: y, width: width, height: stripeHeight)
-            let path = NSBezierPath(roundedRect: rect, xRadius: 1, yRadius: 1)
-            NSColor.black.withAlphaComponent(baseAlpha[index]).setFill()
-            path.fill()
-        }
+        ForkMenuBarIcon.draw(in: bounds, alphas: baseAlphaValues(for: status, frame: frame))
     }
 
     private static func drawActivityBadge(
@@ -410,9 +396,6 @@ private enum MenuBarStatusIconRenderer {
     }
 
     private static func baseTemplateImage() -> NSImage? {
-        guard let image = NSImage(named: "menubar_icon") else { return nil }
-        image.isTemplate = true
-        image.size = NSSize(width: 18, height: 18)
-        return image
+        ForkMenuBarIcon.idle
     }
 }

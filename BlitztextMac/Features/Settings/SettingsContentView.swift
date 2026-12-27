@@ -374,8 +374,7 @@ struct AboutBlitztextSection: View {
         SettingsSection(title: L("\u{00DC}ber Blitztext")) {
 
             HStack(spacing: 10) {
-                Text("Version \(appVersion)")
-                    .font(.ui(11.5, .semibold))
+                ForkVersionInfo(version: appVersion)
                 Spacer(minLength: 8)
                 Button {
                     if let url = URL(string: Self.repositoryURL) {

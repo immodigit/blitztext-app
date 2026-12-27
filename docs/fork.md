@@ -12,6 +12,13 @@ und ergänzt ein paar Funktionen. Alles andere, auch Fehlerbehebungen, kommt von
 - **Kurzer Ton** bei Start und Ende einer Aufnahme.
 - **Updates über Homebrew.** Die In-App-Updates des Originals sind aus, sonst würden sie den Fork durch das Original ersetzen.
 
+## Woran man den Fork erkennt
+
+Am Blitz-T auf Petrol: App-Icon, Menüleiste und Kopf der Hauptseite. Unten auf der Hauptseite
+steht „Fork v…“, in den Einstellungen unter „Über Blitztext“ auch, welche Version des Originals
+enthalten ist (aus `WhatsNew.version`). Die Form steht einmal in `Fork/BlitzT.swift`; nach einer
+Änderung zeichnet `scripts/fork-icon.sh` das App-Icon neu.
+
 ## Datenschutz: was der Fork anders macht
 
 Es gilt [datenschutz.md](datenschutz.md) des Originals, mit diesen Abweichungen:
@@ -36,9 +43,11 @@ nur kurze Aufrufe:
 | `Features/AudioFile/AudioFileController.swift` | `MediaConverter`, `ForkDelivery.fileTranscribed`, `transcribeAndWait` |
 | `Features/Meeting/MeetingController.swift` | `MeetingVoices` nach der Trennung der Stimmen und vor der Zusammenfassung, beim Löschen; `MediaConverter` |
 | `Features/Meeting/MeetingView.swift` | `ForkMeetingExtras` über dem Transkript |
-| `Features/Settings/SettingsContentView.swift` | drei Abschnitte, Adresse des Repositorys, Löschen der Webhook-Daten |
+| `Features/MenuBar/MenuBarView.swift` | `ForkBrandRow` statt `BrandRow`, „Fork“ vor der Version |
+| `App/MenuBarStatusController.swift` | `ForkMenuBarIcon` zeichnet das Symbol |
+| `Features/Settings/SettingsContentView.swift` | `ForkVersionInfo`, drei Abschnitte, Adresse des Repositorys, Löschen der Webhook-Daten |
 | `Services/AudioRecorder.swift` | `RecordingSoundService` |
-| `Resources/Info.plist` | Videos, Finder-Dienst |
+| `Resources/Info.plist` | Videos, Finder-Dienst, Name des App-Icons |
 | `build.sh` | `--spec fork.yml` |
 
 ## Neue Änderungen aus dem Original holen

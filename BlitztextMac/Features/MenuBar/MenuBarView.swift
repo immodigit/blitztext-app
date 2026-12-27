@@ -244,7 +244,7 @@ struct MenuBarView: View {
 
     private var miniHeader: some View {
         HStack(alignment: .center, spacing: 8) {
-            BrandRow()
+            ForkBrandRow()
 
             Spacer(minLength: 0)
 
@@ -609,7 +609,7 @@ struct MenuBarView: View {
         #if DEBUG
         if MacSnapshots.folder != nil { suffix = "" }
         #endif
-        return "v\(version) (\(build))\(suffix)"
+        return "Fork v\(version) (\(build))\(suffix)"
     }
 
     // MARK: - Onboarding

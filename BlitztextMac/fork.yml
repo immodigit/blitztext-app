@@ -16,6 +16,10 @@ targets:
   BlitztextMac:
     sources:
       - path: Fork
+    settings:
+      base:
+        # Blitz-T statt des Icons des Originals, gezeichnet von scripts/fork-icon.sh.
+        ASSETCATALOG_COMPILER_APPICON_NAME: BlitzT
     dependencies:
       # Stimm-Fingerabdruck der Stimmprofile.
       - package: ArgmaxOSS
