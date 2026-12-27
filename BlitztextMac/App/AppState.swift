@@ -1157,9 +1157,14 @@ final class AppState {
             AccessibilityPermissionService.requestProtectionOverride()
             updateAccessibilityGrant()
         } else {
-            accessibilityPermissionGranted = AccessibilityPermissionService.requestPermissionPrompt()
+            // Fork: ohne die Abfrage von macOS, sie läge über dem Hilfsfenster.
+            accessibilityPermissionGranted = AccessibilityPermissionService.currentStatus()
         }
         AccessibilityPermissionService.openSystemSettings()
+        PermissionHelperPanel.shared.show(hasProtectionOverride: hasProtectionOverride) { [weak self] in
+            self?.refreshAccessibilityPermission()
+            return self?.accessibilityReady ?? true
+        }
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
             self?.refreshAccessibilityPermission()

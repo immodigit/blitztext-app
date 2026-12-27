@@ -10,6 +10,7 @@ und ergänzt ein paar Funktionen. Alles andere, auch Fehlerbehebungen, kommt von
 - **Webhook** (z. B. n8n), siehe [webhook.md](webhook.md).
 - **Videos** und mehrere Dateien aus dem Finder, mit `.txt` und (Parakeet) `.srt` neben dem Original. Dazu der Finder-Dienst „Mit Blitztext transkribieren“.
 - **Kurzer Ton** bei Start und Ende einer Aufnahme.
+- **Hilfe beim Freigeben:** Fehlt die Freigabe zum Einfügen, schwebt nach „Öffnen“ ein kleines Fenster neben den Systemeinstellungen. Daraus ziehst du genau diese App in die Liste „Bedienungshilfen“. Ab macOS 27.3 kopiert es stattdessen den Pfad für „+“.
 - **Updates über Homebrew.** Die In-App-Updates des Originals sind aus, sonst würden sie den Fork durch das Original ersetzen.
 
 ## Woran man den Fork erkennt
@@ -31,14 +32,14 @@ Es gilt [datenschutz.md](datenschutz.md) des Originals, mit diesen Abweichungen:
 
 ## Wo der Fork-Code liegt
 
-Alles Eigene in `BlitztextMac/Fork/`, `BlitztextMac/Tests/ForkTests.swift` und
+Alles Eigene in `BlitztextMac/Fork/`, `BlitztextMac/Tests/Fork*.swift` und
 `BlitztextMac/fork.yml` (ergänzt `project.yml`: Version, leerer Update-Feed, Quellen).
 Einstellungen in `ForkSettings`, nicht in `AppSettings`. In Dateien des Originals stehen
 nur kurze Aufrufe:
 
 | Datei | Aufruf |
 |---|---|
-| `App/AppState.swift` | `ForkSettings.shared` vor `loadAppSettings`, `ForkMigration.run()`, `ForkDelivery.sendDictation` |
+| `App/AppState.swift` | `ForkSettings.shared` vor `loadAppSettings`, `ForkMigration.run()`, `ForkDelivery.sendDictation`, `PermissionHelperPanel` statt der Abfrage von macOS |
 | `App/BlitztextMacApp.swift` | `AudioFileQueue` für Dateien aus dem Finder, Finder-Dienst, Videos, `ForkSnapshots` |
 | `Features/AudioFile/AudioFileController.swift` | `MediaConverter`, `ForkDelivery.fileTranscribed`, `transcribeAndWait` |
 | `Features/Meeting/MeetingController.swift` | `MeetingVoices` nach der Trennung der Stimmen und vor der Zusammenfassung, beim Löschen; `MediaConverter` |

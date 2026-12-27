@@ -35,7 +35,17 @@ enum ForkSnapshots {
             ("fork-meeting", AnyView(ForkMeetingExtras(meeting: meeting, record: record, service: voices))),
             ("fork-voices", AnyView(VoiceProfilesSettingsSection(service: voices))),
             ("fork-webhook", AnyView(WebhookSettingsSection())),
+            ("fork-permission", AnyView(permissionHelper(hasProtectionOverride: false))),
+            ("fork-permission-27-3", AnyView(permissionHelper(hasProtectionOverride: true))),
+            ("fork-permission-done", AnyView(permissionHelper(hasProtectionOverride: false, isDone: true))),
         ]
+    }
+
+    private static func permissionHelper(hasProtectionOverride: Bool, isDone: Bool = false) -> PermissionHelperView {
+        let model = PermissionHelperPanel.Model()
+        model.instructions = PermissionHelper.instructions(hasProtectionOverride: hasProtectionOverride)
+        model.isDone = isDone
+        return PermissionHelperView(model: model) {}
     }
 }
 #endif

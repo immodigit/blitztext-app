@@ -31,3 +31,4 @@ targets:
       - path: Fork/Webhook.swift
       - path: Fork/SubtitleFormatter.swift
       - path: Fork/LegacyShortcuts.swift
+      - path: Fork/PermissionHelper.swift
