@@ -1,5 +1,27 @@
 # Changelog
 
+## [2.0.0](https://github.com/immodigit/blitztext-app/compare/v1.9.1...v2.0.0) (2026-12-27)
+
+
+### ⚠ BREAKING CHANGES
+
+* Kürzel nur aus Zusatztasten (Ctrl + Option) müssen neu vergeben werden. Transkribiert wird nur noch auf dem Mac, nicht mehr bei OpenAI.
+
+### Features
+
+* Fork-Funktionen auf Basis des Originals 1.21.1 ([e01f050](https://github.com/immodigit/blitztext-app/commit/e01f050572b25446b2c63e23b5b24761c9e50f4c))
+* **mac:** Blitztext 1.19 (53) ([#91](https://github.com/immodigit/blitztext-app/issues/91)) ([40f6d56](https://github.com/immodigit/blitztext-app/commit/40f6d56da7c6f8ed334062087e52452ee868f203))
+* **mac:** Blitztext 1.20, Cohere Nano, meetings from audio files, Markdown export, Whisper after pauses ([#95](https://github.com/immodigit/blitztext-app/issues/95)) ([71a368b](https://github.com/immodigit/blitztext-app/commit/71a368b4086b68c4dbf40c66524df6d45f891a58))
+* **mac:** Blitztext 1.21, English UI, speaker marks, multi-line replacements, removable speech models ([#103](https://github.com/immodigit/blitztext-app/issues/103)) ([5de5362](https://github.com/immodigit/blitztext-app/commit/5de53629acce4c779874737a9a6bf614a55ab4cb))
+* **ui:** Blitz-T als Zeichen des Forks und Anzeige der Fork-Version ([4a52045](https://github.com/immodigit/blitztext-app/commit/4a5204563d790816fb55c46dbfb8b51d23f89a2b))
+
+
+### Bug Fixes
+
+* **mac:** Blitztext 1.20.1, the menu window stays under its icon ([#96](https://github.com/immodigit/blitztext-app/issues/96)) ([da9296d](https://github.com/immodigit/blitztext-app/commit/da9296d124a9903029998f04db90deb01fc95d14))
+* **mac:** Blitztext 1.21.1, recording indicator after wake, switch for the Blitztext Lokal shortcut ([#104](https://github.com/immodigit/blitztext-app/issues/104)) ([899f249](https://github.com/immodigit/blitztext-app/commit/899f24925a7d48b60bbe80ccbe1754f94ff1103e))
+* **mac:** keep the genitive -s when correcting names ([#105](https://github.com/immodigit/blitztext-app/issues/105)) ([47d7d7d](https://github.com/immodigit/blitztext-app/commit/47d7d7ddf7f6e1a33cfc72bfceea106355510ef4))
+
 ## [1.9.1](https://github.com/immodigit/blitztext-app/compare/v1.9.0...v1.9.1) (2026-11-11)
 
 
