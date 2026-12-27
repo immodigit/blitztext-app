@@ -48,8 +48,18 @@ nur kurze Aufrufe:
 ```
 
 Das Skript merged in einem eigenen Worktree, führt die Tests aus und pusht nichts. Danach
-kommt der Branch als PR in den Fork. PR mit **Merge-Commit** übernehmen, nie mit Squash:
-Sonst kennt git den gemeinsamen Stand nicht und jeder nächste Merge kollidiert von vorn.
+kommt der Branch als PR in den Fork, **als Entwurf**, damit ihn keine Automatik übernimmt.
+
+**Nie mit Rebase oder Squash übernehmen.** Sonst geht der Merge-Commit verloren, git kennt den
+gemeinsamen Stand nicht mehr und jeder nächste Merge kollidiert von vorn. Der Knopf auf GitHub
+kann in diesem Repository nur Rebase. Deshalb im Worktree des Branches, nach grüner CI:
+
+```bash
+git fetch immodigit && git merge-base --is-ancestor immodigit/main HEAD && git push immodigit HEAD:main
+```
+
+GitHub markiert den PR danach selbst als übernommen. Passiert nichts, ist main weitergelaufen:
+erst `immodigit/main` in den Branch mergen.
 
 Bei Konflikten gilt:
 
