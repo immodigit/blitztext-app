@@ -440,7 +440,7 @@ final class MeetingController {
             defer { if current == evaluation { isPreparingFile = false } }
             do {
                 let wav = try await Task.detached(priority: .userInitiated) {
-                    try AudioFileConverter.convertToWAV(url)
+                    try await MediaConverter.convertToWAV(url)
                 }.value
                 converted = wav.url
                 let record = MeetingRecord(
@@ -536,9 +536,12 @@ final class MeetingController {
                 update(.processing(L("Stimmen werden erkannt ...")))
                 do {
                     if let system {
-                        turns = try await SpeakerDiarizer.shared.turns(in: system.wav)
+                        let detected = try await SpeakerDiarizer.shared.turns(in: system.wav)
+                        // Fork: Stimmprofile.
+                        turns = await MeetingVoices.shared.unified(detected, words: system.words, audioURL: system.wav, meetingID: record.id)
                     } else {
-                        turns = try await SpeakerDiarizer.shared.turns(in: record.audioURL)
+                        let detected = try await SpeakerDiarizer.shared.turns(in: record.audioURL)
+                        turns = await MeetingVoices.shared.unified(detected, words: words, audioURL: record.audioURL, meetingID: record.id)
                     }
                 } catch {
                     try Task.checkCancellation()
@@ -582,6 +585,7 @@ final class MeetingController {
                 record.turns = transcribed
                 // Before the summary, so it already uses the marked names.
                 record.applySpeakerMarks(turns: markTurns, ignoring: unnamed)
+                MeetingVoices.shared.applyNames(to: &record)
 
                 if settings.summarizes {
                     let model = LocalModelStore.shared.preferredInstalled
@@ -758,6 +762,7 @@ final class MeetingController {
     func delete(_ meetingID: UUID) {
         guard meetingID != recordingID else { return }
         store.delete(id: meetingID)
+        MeetingVoices.shared.discard(meetingID)
         switch phase {
         case .showing(let id) where id == meetingID, .failed(_, let id?) where id == meetingID:
             notice = nil

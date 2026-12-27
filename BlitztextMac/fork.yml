@@ -1,0 +1,29 @@
+# Der Fork von immodigit: ergänzt die project.yml des Originals, ohne sie zu ändern.
+# So kollidiert ein Merge des Originals nie an Versions- oder Update-Zeilen.
+# Erzeugen: xcodegen generate --spec fork.yml (macht build.sh).
+include:
+  - project.yml
+
+settings:
+  base:
+    MARKETING_VERSION: "1.9.1" # x-release-please-version
+    # Leer mit Absicht: Mit Feed und Schlüssel des Originals würde Sparkle den Fork durch das
+    # Original ersetzen. Neue Versionen kommen über Homebrew.
+    SPARKLE_FEED_URL: ""
+    SPARKLE_PUBLIC_ED_KEY: ""
+
+targets:
+  BlitztextMac:
+    sources:
+      - path: Fork
+    dependencies:
+      # Stimm-Fingerabdruck der Stimmprofile.
+      - package: ArgmaxOSS
+        product: SpeakerKit
+  BlitztextMacTests:
+    sources:
+      - path: Fork/VoiceMatching.swift
+      - path: Fork/VoiceTimeline.swift
+      - path: Fork/Webhook.swift
+      - path: Fork/SubtitleFormatter.swift
+      - path: Fork/LegacyShortcuts.swift

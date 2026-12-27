@@ -40,18 +40,23 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
-      - name: Select Xcode (Swift 6 für Dependency-Auflösung)
-        run: sudo xcode-select -s /Applications/Xcode_16.2.app || sudo xcode-select -s /Applications/Xcode.app
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode.app
+
+      - name: XcodeGen und Metal Toolchain (für MLX)
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcrun metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
 
       - name: Resolve & verify version
         id: ver
         run: |
-          V="$(grep 'MARKETING_VERSION:' BlitztextMac/project.yml | sed 's/.*"\(.*\)".*/\1/')"
+          V="$(grep 'MARKETING_VERSION:' BlitztextMac/fork.yml | sed 's/.*"\(.*\)".*/\1/')"
           if [ -z "$V" ]; then echo "MARKETING_VERSION nicht gefunden"; exit 1; fi
           echo "version=$V" >> "$GITHUB_OUTPUT"
-          echo "Version aus project.yml: $V"
+          echo "Version aus fork.yml: $V"
           if [ "${{ github.ref_type }}" = "tag" ] && [ "${{ github.ref_name }}" != "v$V" ]; then
-            echo "❌ Tag ${{ github.ref_name }} passt nicht zu project.yml (erwartet v$V)."
+            echo "❌ Tag ${{ github.ref_name }} passt nicht zu fork.yml (erwartet v$V)."
             echo "   Erst MARKETING_VERSION angleichen, dann taggen."
             exit 1
           fi

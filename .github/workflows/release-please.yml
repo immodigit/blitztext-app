@@ -2,7 +2,7 @@ name: release-please
 
 # Pflegt automatisch einen "Release-PR": leitet aus den Conventional-Commits
 # (fix→Patch, feat→Minor) die nächste Version ab, aktualisiert
-# MARKETING_VERSION in BlitztextMac/project.yml und schreibt den CHANGELOG.
+# MARKETING_VERSION in BlitztextMac/fork.yml und schreibt den CHANGELOG.
 #
 # Beim Mergen des Release-PRs erzeugt release-please Tag und GitHub-Release.
 # Dieser Tag-Push startet KEINEN Folge-Workflow, weil er vom GITHUB_TOKEN

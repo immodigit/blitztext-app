@@ -43,7 +43,7 @@ base64 -i DeveloperID.p12 | pbcopy   # → als MACOS_CERTIFICATE_P12 einfügen
 ### Release auslösen
 
 ```sh
-# MARKETING_VERSION in BlitztextMac/project.yml muss zum Tag passen (z. B. 1.5 → v1.5).
+# MARKETING_VERSION in BlitztextMac/fork.yml muss zum Tag passen (z. B. 1.5 → v1.5).
 git tag v1.5 && git push origin v1.5
 ```
 

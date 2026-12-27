@@ -575,6 +575,8 @@ struct MeetingView: View {
                 }
             }
 
+            ForkMeetingExtras(meeting: meeting, record: record)
+
             VStack(alignment: .leading, spacing: 8) {
                 SectionHeader(title: L("Transkript: Name anklicken zum Zuordnen"))
                 ForEach(record.turns) { turn in

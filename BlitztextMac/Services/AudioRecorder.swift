@@ -85,6 +85,7 @@ final class AudioRecorder: NSObject, AVAudioRecorderDelegate, DictationRecorder 
             }
             isRecording = true
             recordingURL = nil
+            RecordingSoundService.playRecordingStarted()
             startMetering()
         } catch {
             errorMessage = L("Aufnahme konnte nicht gestartet werden: \(error.localizedDescription)")
@@ -105,6 +106,7 @@ final class AudioRecorder: NSObject, AVAudioRecorderDelegate, DictationRecorder 
             deviceCaptureStart = Date()
             isRecording = true
             recordingURL = nil
+            RecordingSoundService.playRecordingStarted()
             startMetering()
             return true
         } catch {
@@ -125,6 +127,7 @@ final class AudioRecorder: NSObject, AVAudioRecorderDelegate, DictationRecorder 
             audioRecorder?.stop()
         }
         isRecording = false
+        RecordingSoundService.playRecordingStopped()
         recordingURL = fileURL
         audioLevel = 0
     }

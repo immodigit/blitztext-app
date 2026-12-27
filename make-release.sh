@@ -39,34 +39,31 @@ if [ -z "$SIGN_IDENTITY" ]; then
     exit 1
 fi
 
-VERSION="$(grep 'MARKETING_VERSION:' "$PROJECT_DIR/project.yml" | sed 's/.*"\(.*\)".*/\1/' || echo "1.5")"
+VERSION="$(grep 'MARKETING_VERSION:' "$PROJECT_DIR/fork.yml" | sed 's/.*"\(.*\)".*/\1/')"
 DMG="$SCRIPT_DIR/Blitztext-$VERSION.dmg"
 
-echo "🔨 [1/6] Baue App-Bundle (Developer-ID-Signierung) ..."
-# build-spm.sh baut + signiert bereits mit der übergebenen Identität. Wir
-# übersignieren danach mit Hardened Runtime + Timestamp (nötig fürs Notarisieren).
-BLITZTEXT_SIGN_IDENTITY="$SIGN_IDENTITY" "$SCRIPT_DIR/build-spm.sh"
+echo "🔨 [1/6] Baue App-Bundle (universal, xcodebuild) ..."
+# Ad hoc signiert, die richtige Signatur folgt in Schritt 2.
+CODESIGN_IDENTITY=- "$SCRIPT_DIR/build.sh" --release
 
 echo "🔏 [2/6] Signiere mit Hardened Runtime + sicherem Zeitstempel ..."
-# Verschachtelten Code (dylibs, Frameworks, Helfer-Bundles mit Mach-O) zuerst
-# signieren – innen nach außen, sonst lehnt der Notar-Service ab.
+# Verschachtelten Code von innen nach außen, sonst lehnt der Notar-Service ab. Die
+# Entitlements der Sparkle-Dienste bleiben, die der App gehören nur an die App.
 sign_nested() {
-    local target="$1"
-    codesign --force --options runtime --timestamp \
-        --sign "$SIGN_IDENTITY" "$target"
+    codesign --force --options runtime --timestamp --preserve-metadata=entitlements \
+        --sign "$SIGN_IDENTITY" "$1"
 }
-
-while IFS= read -r -d '' item; do
-    # Nur echte Mach-O-Objekte signieren (Resource-Bundles überspringen).
-    if file "$item" | grep -q "Mach-O"; then
+SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
+if [ -d "$SPARKLE" ]; then
+    for item in "$SPARKLE"/Versions/B/XPCServices/*.xpc "$SPARKLE/Versions/B/Updater.app" "$SPARKLE/Versions/B/Autoupdate"; do
         sign_nested "$item"
-    fi
+    done
+fi
+while IFS= read -r -d '' item; do
+    if file "$item" | grep -q "Mach-O"; then sign_nested "$item"; fi
 done < <(find "$APP/Contents" -type f \( -name "*.dylib" -o -name "*.so" \) -print0)
-
-for nested in "$APP"/Contents/Frameworks/* "$APP"/Contents/Resources/*.bundle; do
-    [ -e "$nested" ] || continue
-    codesign --force --options runtime --timestamp \
-        --sign "$SIGN_IDENTITY" "$nested" 2>/dev/null || true
+for nested in "$APP"/Contents/Frameworks/*.framework; do
+    [ -e "$nested" ] && sign_nested "$nested"
 done
 
 # Haupt-App zuletzt, mit Entitlements.

@@ -4,11 +4,11 @@ Blitztext kann fertige Transkripte als JSON an einen Webhook schicken. Was danac
 passiert, entscheidet dein Workflow: analysieren, zusammenfassen, in die
 Wissensdatenbank ablegen, Aufgaben anlegen.
 
-Blitztext selbst analysiert nichts und speichert nichts auf einem Server.
+Blitztext selbst speichert nichts auf einem Server.
 
 ## Einrichten
 
-1. **Einstellungen → Anpassen → Webhook (z. B. n8n)** einschalten.
+1. **Einstellungen → Allgemein → Webhook** einschalten.
 2. **Webhook-URL** eintragen. Über das Netz nur `https://`. Unverschlüsseltes
    `http://` ist nur für `localhost` / `127.0.0.1` erlaubt.
 3. Optional ein **Token**. Blitztext schickt es im Header `X-Blitztext-Token`.
@@ -21,9 +21,9 @@ Blitztext selbst analysiert nichts und speichert nichts auf einem Server.
 5. **Testnachricht senden**. Sie hat `"isTest": true`; dein Workflow kann sie daran
    erkennen und verwerfen.
 
-Sprachnachrichten, die nicht automatisch rausgehen, lassen sich nach dem
-Transkribieren einzeln mit **An Webhook senden** übergeben. Schlägt der Versand
-fehl, steht der Grund unter dem Transkript, daneben **Erneut senden**.
+Meetings gehen nie von allein raus. Auf der Ergebnisseite gibt es dafür **An Webhook
+senden**, das Transkript mit Namen kommt dann als `voiceMessage`. Schlägt ein
+automatischer Versand fehl, steht der Grund in den Einstellungen unter Webhook.
 
 URL und Token liegen im macOS-Schlüsselbund, nicht in der `settings.json`. Eine
 n8n-Webhook-URL ist selbst ein Geheimnis: Wer sie kennt, kann in deinen Workflow

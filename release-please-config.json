@@ -6,7 +6,7 @@
       "release-type": "simple",
       "include-component-in-tag": false,
       "extra-files": [
-        { "type": "generic", "path": "BlitztextMac/project.yml" }
+        { "type": "generic", "path": "BlitztextMac/fork.yml" }
       ]
     }
   }

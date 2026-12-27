@@ -81,14 +81,14 @@ cd "$PROJECT_DIR"
 
 if command -v xcodegen &> /dev/null; then
     echo "⚙️  Generiere Xcode-Projekt ..."
-    xcodegen generate 2>&1
+    xcodegen generate --spec fork.yml 2>&1
 elif [ -d "$PROJECT_FILE" ]; then
     echo "⚠️  xcodegen nicht gefunden – nutze vorhandenes Xcode-Projekt."
 elif command -v brew &> /dev/null; then
     echo "📦 Installiere xcodegen ..."
     brew install xcodegen
     echo "⚙️  Generiere Xcode-Projekt ..."
-    xcodegen generate 2>&1
+    xcodegen generate --spec fork.yml 2>&1
 else
     echo "❌ xcodegen fehlt und Homebrew ist nicht installiert."
     echo "   Installiere xcodegen oder stelle sicher, dass $PROJECT_FILE vorhanden ist."
@@ -176,7 +176,7 @@ echo "1. App starten"
 echo "2. Mikrofon erlauben"
 echo "3. Fuer direktes Einfuegen zusaetzlich Bedienungshilfen erlauben"
 echo "4. Lokales Sprachmodell laden, optional einen Modell-Anbieter mit API-Key eintragen"
-echo "5. Fertige, signierte Version: https://github.com/cmagnussen/blitztext-app/releases"
+echo "5. Fertige, signierte Version: brew install --cask immodigit/blitztext/blitztext"
 echo ""
 
 # Optional: direkt starten

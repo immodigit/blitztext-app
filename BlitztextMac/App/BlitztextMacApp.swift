@@ -23,7 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let appState = AppState()
     private lazy var recordingIndicator = RecordingIndicatorController(appState: appState)
     /// Files opened before launch finished (e.g. "Open With" on a closed app).
-    private var pendingAudioFile: URL?
+    private var pendingAudioFiles: [URL] = []
     private var didFinishLaunching = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -99,6 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             return
         }
         #endif
+        NSApp.servicesProvider = self
         // Builds up to 1.18 made the chosen microphone the macOS input while dictating; a
         // crash then left it switched. This build records from it directly and never switches.
         MicrophoneSelection.undoSwitchLeftByEarlierBuild()
@@ -203,12 +204,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         didFinishLaunching = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            if let url = self.pendingAudioFile {
-                self.pendingAudioFile = nil
-                self.transcribeAudioFile(url)
+            if !self.pendingAudioFiles.isEmpty {
+                let files = self.pendingAudioFiles
+                self.pendingAudioFiles = []
+                self.transcribeFinderFiles(files)
             } else {
                 self.showOnboardingIfNeeded()
             }
+            ForkMigration.showShortcutNoticeIfNeeded()
         }
     }
 
@@ -225,12 +228,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard let url = urls.first(where: Self.isAudioFile) else { return }
+        let files = urls.filter(Self.isAudioFile)
+        guard !files.isEmpty else { return }
         guard didFinishLaunching else {
-            pendingAudioFile = url
+            pendingAudioFiles += files
             return
         }
-        transcribeAudioFile(url)
+        transcribeFinderFiles(files)
+    }
+
+    /// Fork: mehrere Dateien nacheinander, Text- und Untertiteldatei neben jedem Original.
+    private func transcribeFinderFiles(_ files: [URL]) {
+        AudioFileQueue.shared.add(files, appState: appState)
+        appState.page = .audioFile
+        showPopover()
+    }
+
+    /// Finder-Dienst „Mit Blitztext transkribieren“ (NSServices in Info.plist).
+    @objc func transcribeFilesService(_ pasteboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString>?) {
+        application(NSApp, open: (pasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL]) ?? [])
     }
 
     @objc private func chooseAudioFile() {
@@ -243,7 +259,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         panel.title = L("Audiodatei transkribieren")
         panel.message = L("Sprachmemo, WhatsApp-Sprachnachricht oder andere Audiodatei w\u{00E4}hlen")
         panel.prompt = L("Transkribieren")
-        panel.allowedContentTypes = [.audio]
+        panel.allowedContentTypes = [.audio, .movie]
         panel.allowsMultipleSelection = false
         panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
         panel.canChooseDirectories = false
@@ -300,7 +316,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         panel.title = L("Aufnahme als Meeting auswerten")
         panel.message = L("Aufnahme mit mehreren Personen w\u{00E4}hlen, zum Beispiel ein Interview")
         panel.prompt = L("Auswerten")
-        panel.allowedContentTypes = [.audio]
+        panel.allowedContentTypes = [.audio, .movie]
         panel.allowsMultipleSelection = false
         panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
         panel.canChooseDirectories = false
@@ -360,9 +376,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private static func isAudioFile(_ url: URL) -> Bool {
         guard let type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType else {
-            return ["ogg", "opus", "oga", "m4a", "mp3", "wav", "aiff", "caf", "aac"].contains(url.pathExtension.lowercased())
+            return ["ogg", "opus", "oga", "m4a", "mp3", "wav", "aiff", "caf", "aac", "mp4", "mov", "m4v"].contains(url.pathExtension.lowercased())
         }
-        return type.conforms(to: .audio)
+        return type.conforms(to: .audio) || type.conforms(to: .movie)
     }
 
     @objc private func showWhatsNew() {
@@ -1270,6 +1286,9 @@ enum MacSnapshots {
             SetupAssistantView.debugShowsFreshMac = false
             renderPartialGrant(appState: appState, appearance: appearance, mode: mode, to: folder)
             renderMeetingPages(appState: appState, appearance: appearance, mode: mode, to: folder)
+            for (name, view) in ForkSnapshots.views() {
+                capture(view.padding(16).frame(width: MenuBarView.width).background(BlitztextTheme.page), appearance: appearance, to: folder.appendingPathComponent("\(mode)-\(name).png"))
+            }
             // The settings window, once per area. "Modi" holds the built-in modes, the own
             // modes with one open, and the rules, so it gets more height.
             for pane in SettingsPane.allCases {

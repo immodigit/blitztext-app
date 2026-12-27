@@ -1,0 +1,50 @@
+# Der Fork von immodigit
+
+Dieser Fork folgt dem Original [cmagnussen/blitztext-app](https://github.com/cmagnussen/blitztext-app)
+und ergänzt ein paar Funktionen. Alles andere, auch Fehlerbehebungen, kommt von dort.
+
+## Was der Fork zusätzlich kann
+
+- **Stimmprofile:** erkennt bekannte Personen in Meetings und Aufnahmen an der Stimme, neue lassen sich mit Hörprobe benennen. Alles auf dem Mac.
+- **Redeanteil** je Person als Ring auf der Ergebnisseite, gezählt nach Wörtern.
+- **Webhook** (z. B. n8n), siehe [webhook.md](webhook.md).
+- **Videos** und mehrere Dateien aus dem Finder, mit `.txt` und (Parakeet) `.srt` neben dem Original. Dazu der Finder-Dienst „Mit Blitztext transkribieren“.
+- **Kurzer Ton** bei Start und Ende einer Aufnahme.
+- **Updates über Homebrew.** Die In-App-Updates des Originals sind aus, sonst würden sie den Fork durch das Original ersetzen.
+
+## Wo der Fork-Code liegt
+
+Alles Eigene in `BlitztextMac/Fork/`, `BlitztextMac/Tests/ForkTests.swift` und
+`BlitztextMac/fork.yml` (ergänzt `project.yml`: Version, leerer Update-Feed, Quellen).
+Einstellungen in `ForkSettings`, nicht in `AppSettings`. In Dateien des Originals stehen
+nur kurze Aufrufe:
+
+| Datei | Aufruf |
+|---|---|
+| `App/AppState.swift` | `ForkSettings.shared` vor `loadAppSettings`, `ForkMigration.run()`, `ForkDelivery.sendDictation` |
+| `App/BlitztextMacApp.swift` | `AudioFileQueue` für Dateien aus dem Finder, Finder-Dienst, Videos, `ForkSnapshots` |
+| `Features/AudioFile/AudioFileController.swift` | `MediaConverter`, `ForkDelivery.fileTranscribed`, `transcribeAndWait` |
+| `Features/Meeting/MeetingController.swift` | `MeetingVoices` nach der Trennung der Stimmen und vor der Zusammenfassung, beim Löschen; `MediaConverter` |
+| `Features/Meeting/MeetingView.swift` | `ForkMeetingExtras` über dem Transkript |
+| `Features/Settings/SettingsContentView.swift` | drei Abschnitte, Adresse des Repositorys, Löschen der Webhook-Daten |
+| `Services/AudioRecorder.swift` | `RecordingSoundService` |
+| `Resources/Info.plist` | Videos, Finder-Dienst |
+| `build.sh` | `--spec fork.yml` |
+
+## Neue Änderungen aus dem Original holen
+
+```bash
+./scripts/original-mergen.sh
+```
+
+Das Skript merged in einem eigenen Worktree, führt die Tests aus und pusht nichts. Danach
+kommt der Branch als PR in den Fork. PR mit **Merge-Commit** übernehmen, nie mit Squash:
+Sonst kennt git den gemeinsamen Stand nicht und jeder nächste Merge kollidiert von vorn.
+
+Bei Konflikten gilt:
+
+1. Das Original gewinnt. Danach den Fork-Aufruf aus der Tabelle an der passenden Stelle wieder einsetzen.
+2. `project.yml` bleibt die Fassung des Originals, Eigenes gehört in `fork.yml`.
+3. `SPARKLE_FEED_URL` und `SPARKLE_PUBLIC_ED_KEY` bleiben in `fork.yml` leer.
+4. Baut das Original eine Fork-Funktion selbst, dessen Fassung nehmen und die eigene entfernen.
+5. Ändert sich die Version von `ArgmaxOSS`, mit einem Gespräch bekannter Personen prüfen, ob die Stimmprofile noch passen (`-BlitztextMeetingCheck`, `-BlitztextVoicesDir` mit einer Kopie).

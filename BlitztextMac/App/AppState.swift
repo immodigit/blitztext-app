@@ -252,6 +252,8 @@ final class AppState {
         UIText.offered = [.german, .english]
         // Before anything can start a model download: no Hugging Face token of the user's.
         HuggingFaceAccess.prepare()
+        // Übernimmt Fork-Einstellungen aus der settings.json, bevor sie neu geschrieben wird.
+        _ = ForkSettings.shared
         let loadedAppSettings = Self.loadAppSettings()
         self.appSettings = loadedAppSettings
         GermanVariant.current = loadedAppSettings.germanVariant
@@ -268,6 +270,8 @@ final class AppState {
             #endif
             return
         }
+        ForkMigration.run()
+        aiProvider = AIProviderStore.config
         // Before anything shows or seeds texts. Macs set up before the assistant existed count
         // as set up, like in `migrateToSetupAssistant`.
         Self.uiLanguagePreference.applyAtLaunch(
@@ -1269,6 +1273,7 @@ final class AppState {
         }
         if let type = activeWorkflow?.type {
             history.add(text, workflow: type)
+            ForkDelivery.sendDictation(text, type: type, language: transcriptionSettings.language)
         }
         let dictation = text
         let spokenTranscript = activeWorkflow?.transcript

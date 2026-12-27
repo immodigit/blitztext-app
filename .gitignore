@@ -30,3 +30,6 @@ Secrets.swift
 
 # Tooling
 node_modules/
+
+# Fork: Ergebnis von make-release.sh
+/Blitztext-*.dmg

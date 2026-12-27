@@ -368,7 +368,7 @@ struct AboutBlitztextSection: View {
     @State private var cleanupStatusText: String?
     @State private var cleanupErrorText: String?
 
-    static let repositoryURL = "https://github.com/cmagnussen/blitztext-app"
+    static let repositoryURL = "https://github.com/immodigit/blitztext-app"
 
     var body: some View {
         SettingsSection(title: L("\u{00DC}ber Blitztext")) {
@@ -443,7 +443,7 @@ struct AboutBlitztextSection: View {
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 // No update feed in this build: new versions come from the releases page.
-                Text("Neue Versionen gibt es auf der Releases-Seite.")
+                Text("Neue Versionen kommen über Homebrew: brew upgrade blitztext")
                     .font(.ui(12))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -540,6 +540,7 @@ struct AboutBlitztextSection: View {
 
         if deleteLocalDataOnCleanup {
             AIProvider.allCases.forEach(APIKeyStore.delete)
+            WebhookSecretStore.deleteAll()
             appState.aiProvider = nil
             appState.aiKeyRevision += 1
         }
@@ -660,6 +661,8 @@ struct CustomizeSettingsView: View {
 
             LaunchAtLoginSection()
 
+            WebhookSettingsSection()
+
             AboutBlitztextSection(appState: appState)
             }
 
@@ -741,6 +744,8 @@ struct CustomizeSettingsView: View {
                     .font(.ui(12))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+
+                RecordingSoundsToggle()
 
                 Toggle("Ton aus w\u{00E4}hrend der Aufnahme", isOn: $appState.appSettings.muteOutputWhileRecording)
                     .toggleStyle(.trailingSwitch)
@@ -951,6 +956,8 @@ struct CustomizeSettingsView: View {
             LocalLanguageModelSection()
 
             MeetingNotesSection()
+
+            VoiceProfilesSettingsSection()
             }
 
             if pane == .workflows {

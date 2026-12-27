@@ -70,7 +70,7 @@ final class AudioFileController {
             defer { if kept != nil { try? FileManager.default.removeItem(at: url) } }
             do {
                 let wav = try await Task.detached(priority: .userInitiated) {
-                    try AudioFileConverter.convertToWAV(url)
+                    try await MediaConverter.convertToWAV(url)
                 }.value
                 defer { try? FileManager.default.removeItem(at: wav.url) }
                 duration = wav.duration
@@ -103,10 +103,19 @@ final class AudioFileController {
                     appState.refreshUnfinishedRecordings()
                 }
                 finish(processed, mode: .tapTalk, appState: appState)
+                if kept == nil {
+                    await ForkDelivery.fileTranscribed(source: url, wav: wav.url, text: processed, language: language)
+                }
             } catch {
                 phase = .failed(error.localizedDescription)
             }
         }
+    }
+
+    /// Für `AudioFileQueue`: erst fertig, wenn auch Dateien und Webhook erledigt sind.
+    func transcribeAndWait(_ url: URL, appState: AppState) async {
+        transcribe(url, appState: appState)
+        await task?.value
     }
 
     func rewrite(as newMode: WorkflowType, appState: AppState) {

@@ -22,6 +22,13 @@
   <a href="#build-it-yourself">Build it yourself</a>
 </p>
 
+> **This is the immodigit fork.** It follows [the original by cmagnussen](https://github.com/cmagnussen/blitztext-app) and adds voice profiles, speaking shares, a webhook and video files ([docs/fork.md](docs/fork.md)). Install and update it with Homebrew ([deutsche Anleitung](docs/installation.md)), the links on this page lead to the original:
+>
+> ```bash
+> brew install --cask immodigit/blitztext/blitztext
+> ```
+
+
 <p align="center">
   <img src="docs/screenshots/menu-bar.png" width="400" alt="Blitztext in the menu bar: dictate, the last text to copy, start a meeting in the room or online, and the modes with their shortcuts">
   <img src="docs/screenshots/settings-modes.png" width="400" alt="The settings window, Modi: writing style, instructions, emoji density and a mode per app or website">
