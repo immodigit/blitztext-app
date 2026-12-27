@@ -12,6 +12,16 @@ und ergänzt ein paar Funktionen. Alles andere, auch Fehlerbehebungen, kommt von
 - **Kurzer Ton** bei Start und Ende einer Aufnahme.
 - **Updates über Homebrew.** Die In-App-Updates des Originals sind aus, sonst würden sie den Fork durch das Original ersetzen.
 
+## Datenschutz: was der Fork anders macht
+
+Es gilt [datenschutz.md](datenschutz.md) des Originals, mit diesen Abweichungen:
+
+- **Stimmprofile behalten Ton.** Das Original löscht die Aufnahme nach der Auswertung. Ist das Modell für die Stimmerkennung geladen, bewahrt der Fork je Person bis zu drei Ausschnitte von höchstens 8 Sekunden und einen Stimm-Fingerabdruck auf, bis die Stimme benannt oder übersprungen ist, längstens 30 Tage. Zu jedem Stimmprofil bleiben ein Fingerabdruck und eine Hörprobe, bis du es löschst.
+- **Unverschlüsselt auf dem Mac**, in `~/Library/Application Support/Blitztext/voices`. Hochgeladen wird davon nichts.
+- **Biometrische Daten:** Stimmprofile anderer Personen nur mit deren Einverständnis anlegen. Abschalten und löschen: Einstellungen, Stimmprofile.
+- **Webhook:** nur wenn du ihn einrichtest. Dann geht der Text im Klartext an deine Adresse, siehe [webhook.md](webhook.md).
+- **`.txt` und `.srt`** neben Dateien aus dem Finder liegen dort unverschlüsselt.
+
 ## Wo der Fork-Code liegt
 
 Alles Eigene in `BlitztextMac/Fork/`, `BlitztextMac/Tests/ForkTests.swift` und

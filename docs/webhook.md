@@ -74,17 +74,16 @@ Der Workflow ist nicht aktiv.
 | `fileName` | Nur bei Sprachnachrichten: Name der Originaldatei |
 | `recordedAt` | Aufnahmezeitpunkt **aus den Audio-Metadaten**, nie aus dem Dateisystem. Bei Exporten ist der Dateizeitstempel das Exportdatum. Fehlt das Feld, ist der Zeitpunkt unbekannt. |
 | `durationSeconds` | Länge der Aufnahme |
-| `segments` | Nur im lokalen Modus: Abschnitte mit Zeitstempeln in Sekunden |
+| `segments` | Nur bei Dateien mit Zeitstempeln: Abschnitte in Sekunden |
 | `isTest` | `true` nur bei der Testnachricht aus den Einstellungen |
 
 In n8n liegt das unter `{{ $json.body.text }}`, `{{ $json.body.recordedAt }}` usw.
 
 ## Datenschutz
 
-Was du zum Senden auswählst, verlässt den Mac **als Klartext**. Das gilt auch im
-**Sicheren Lokalen Modus**: Der schützt die Transkription, nicht die Weitergabe,
-die du selbst einschaltest. Blitztext zeigt dazu in den Einstellungen einen
-Hinweis.
+Was du zum Senden auswählst, verlässt den Mac **als Klartext**. Die Transkription
+bleibt auf dem Mac, die Weitergabe schaltest du selbst ein. Blitztext zeigt dazu in
+den Einstellungen einen Hinweis.
 
 Wenn dein Workflow in ein Git-Repository mit `git-crypt` schreibt: Ein Commit über
 die GitHub-API umgeht die Verschlüsselung. Die Datei liegt dann im Klartext in der

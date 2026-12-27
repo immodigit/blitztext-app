@@ -4,6 +4,8 @@ Blitztext has no backend. It does not collect, send or store any data on servers
 
 This page covers the Mac app and, further down, the [iPhone app](#iphone-app). Deutsche Fassung: [Datenschutz](datenschutz.md). Blitztext is a Blackboat project; the [imprint](https://www.blackboat.com/impressum) names the responsible company, and [Blackboat's privacy policy](https://www.blackboat.com/datenschutz) explains your rights. Questions: blitztext@blackboat.com.
 
+> **immodigit fork:** voice profiles keep short voice samples and voiceprints on your Mac, and the optional webhook sends text to an address you choose. Details (German): [fork.md](fork.md#datenschutz-was-der-fork-anders-macht).
+
 ## What Stays On Your Mac
 
 - **Audio:** recorded and transcribed on your Mac with a local model (Parakeet, Cohere Transcribe or Whisper; meetings always use Parakeet). Temporary recordings are deleted after each workflow. A dictation whose transcription failed stays on your Mac for up to 24 hours, encrypted with a key kept in the macOS Keychain, so it can be transcribed again from the menu; then it is deleted.
