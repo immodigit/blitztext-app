@@ -431,6 +431,7 @@ struct MeetingView: View {
                 Text(step)
                     .font(.ui(12.5, .medium))
             }
+            FileProgressBar()
             Text("Bei langen Meetings dauert das ein paar Minuten, alles l\u{00E4}uft auf diesem Mac. Beim ersten Mal l\u{00E4}dt Blitztext dazu einmalig das Modell f\u{00FC}r die Stimmen.")
                 .font(.ui(11.5))
                 .foregroundStyle(.secondary)

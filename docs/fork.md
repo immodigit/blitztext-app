@@ -8,6 +8,8 @@ und ergänzt ein paar Funktionen. Alles andere, auch Fehlerbehebungen, kommt von
 - **Stimmprofile:** erkennt bekannte Personen in Meetings und Aufnahmen an der Stimme, neue lassen sich mit Hörprobe benennen. Alles auf dem Mac.
 - **Redeanteil** je Person als Ring auf der Ergebnisseite, gezählt nach Wörtern.
 - **Webhook** (z. B. n8n), siehe [webhook.md](webhook.md).
+- **Dateien immer nach Personen getrennt:** Ob „Teilen“, „Öffnen mit“, Finder-Dienst oder „Audiodatei“, jede Audio- und Videodatei läuft durch die Auswertung der Meetings, mit Stimmprofilen und Zusammenfassung. Ab zwei Personen liegt sie unter „Meetings“, und ein nachträglich vergebener Name kommt auch in die `.txt`, solange Blitztext läuft und du sie nicht geändert hast. Eine einzelne Stimme bleibt reiner Text mit Zwischenablage und Verlauf. Nur Text gibt es auch ohne Parakeet, während einer Meeting-Aufnahme oder wenn die Trennung scheitert; die Seite nennt dann den Grund.
+- **Fortschritt in Prozent** neben dem Blitz in der Menüleiste und als Balken im Menü, für Dateien und Meetings. Transkription und Trennung melden ihren echten Stand, Umwandeln und Zusammenfassen sind geschätzt.
 - **Videos** und mehrere Dateien aus dem Finder, mit `.txt` und (Parakeet) `.srt` neben dem Original. Dazu der Finder-Dienst „Mit Blitztext transkribieren“.
 - **Kurzer Ton** bei Start und Ende einer Aufnahme.
 - **Hilfe beim Freigeben:** Fehlt die Freigabe zum Einfügen, schwebt nach „Öffnen“ ein kleines Fenster neben den Systemeinstellungen. Daraus ziehst du genau diese App in die Liste „Bedienungshilfen“. Ab macOS 27.3 kopiert es stattdessen den Pfad für „+“.
@@ -28,6 +30,7 @@ Es gilt [datenschutz.md](datenschutz.md) des Originals, mit diesen Abweichungen:
 - **Unverschlüsselt auf dem Mac**, in `~/Library/Application Support/Blitztext/voices`. Hochgeladen wird davon nichts.
 - **Biometrische Daten:** Stimmprofile anderer Personen nur mit deren Einverständnis anlegen. Abschalten und löschen: Einstellungen, Stimmprofile.
 - **Webhook:** nur wenn du ihn einrichtest. Dann geht der Text im Klartext an deine Adresse, siehe [webhook.md](webhook.md).
+- **Dateien mit mehreren Personen** bleiben als Meeting gespeichert (verschlüsselt, wie im Original), bis du sie löschst. Hörproben noch nicht benannter Stimmen liegen bis zu 30 Tage auf diesem Mac, auch bei einer einzelnen Stimme.
 - **`.txt` und `.srt`** neben Dateien aus dem Finder liegen dort unverschlüsselt.
 
 ## Wo der Fork-Code liegt
@@ -39,13 +42,16 @@ nur kurze Aufrufe:
 
 | Datei | Aufruf |
 |---|---|
-| `App/AppState.swift` | `ForkSettings.shared` vor `loadAppSettings`, `ForkMigration.run()`, `ForkDelivery.sendDictation`, `PermissionHelperPanel` statt der Abfrage von macOS |
-| `App/BlitztextMacApp.swift` | `AudioFileQueue` für Dateien aus dem Finder, Finder-Dienst, Videos, `ForkSnapshots` |
-| `Features/AudioFile/AudioFileController.swift` | `MediaConverter`, `ForkDelivery.fileTranscribed`, `transcribeAndWait` |
-| `Features/Meeting/MeetingController.swift` | `MeetingVoices` nach der Trennung der Stimmen und vor der Zusammenfassung, beim Löschen; `MediaConverter` |
-| `Features/Meeting/MeetingView.swift` | `ForkMeetingExtras` über dem Transkript |
-| `Features/MenuBar/MenuBarView.swift` | `ForkBrandRow` statt `BrandRow`, „Fork“ vor der Version |
-| `App/MenuBarStatusController.swift` | `ForkMenuBarIcon` zeichnet das Symbol |
+| `App/AppState.swift` | `ForkSettings.shared` vor `loadAppSettings`, `ForkMigration.run()`, `ForkDelivery.sendDictation`, `PermissionHelperPanel` statt der Abfrage von macOS, keine Meeting-Mitteilung für Dateien aus `AudioFileQueue` |
+| `App/BlitztextMacApp.swift` | `AudioFileQueue` für alle Dateien, Finder-Dienst, Videos, `FileProgress` an der Menüleiste, `ForkSnapshots`, `ForkFileCheck` |
+| `Features/AudioFile/AudioFileController.swift` | `MediaConverter`, `ForkDelivery.fileTranscribed`, `transcribeAndWait`, `showSingleVoice`, `FileProgress` |
+| `Features/AudioFile/AudioFileView.swift` | `FileProgressBar`, Benennen einer einzelnen Stimme, `NotSeparatedNote` statt „Mehrere Personen?“ |
+| `Features/Meeting/MeetingController.swift` | `MeetingVoices` nach der Trennung der Stimmen und vor der Zusammenfassung, beim Löschen; `MediaConverter`; `FileProgress` je Schritt, `AudioFileQueue` für Wörter und Zusammenfassung, `ForkDelivery.namesChanged` |
+| `Features/Meeting/MeetingView.swift` | `ForkMeetingExtras` über dem Transkript, `FileProgressBar` |
+| `Features/MenuBar/MenuBarView.swift` | `ForkBrandRow` statt `BrandRow`, „Fork“ vor der Version, `FileProgressBar` |
+| `App/MenuBarStatusController.swift` | `ForkMenuBarIcon` zeichnet das Symbol, `progressText` daneben |
+| `Services/ParakeetTranscriber.swift` | `FileProgress.follow` |
+| `../BlitztextShared/Meeting/SpeakerDiarizer.swift` | Parameter `progress` |
 | `Features/Settings/SettingsContentView.swift` | `ForkVersionInfo`, drei Abschnitte, Adresse des Repositorys, Löschen der Webhook-Daten |
 | `Services/AudioRecorder.swift` | `RecordingSoundService` |
 | `Resources/Info.plist` | Videos, Finder-Dienst, Name des App-Icons |

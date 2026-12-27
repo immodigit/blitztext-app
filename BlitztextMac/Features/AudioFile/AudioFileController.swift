@@ -22,6 +22,8 @@ final class AudioFileController {
     private(set) var text = ""
     private(set) var mode: WorkflowType = .tapTalk
     private(set) var copied = false
+    /// Fork: eine Datei mit nur einer Stimme, schon nach Personen getrennt (`AudioFileQueue`).
+    private(set) var singleVoice: MeetingRecord?
 
     private var task: Task<Void, Never>?
 
@@ -42,6 +44,7 @@ final class AudioFileController {
         duration = 0
         transcript = ""
         text = ""
+        singleVoice = nil
         phase = .failed(message)
     }
 
@@ -53,6 +56,7 @@ final class AudioFileController {
         text = ""
         mode = .tapTalk
         copied = false
+        singleVoice = nil
 
         guard appState.selectedLocalModelIsInstalled else {
             if kept != nil { try? FileManager.default.removeItem(at: url) }
@@ -68,6 +72,7 @@ final class AudioFileController {
 
         task = Task {
             defer { if kept != nil { try? FileManager.default.removeItem(at: url) } }
+            defer { FileProgress.shared.end(.file) }
             do {
                 let wav = try await Task.detached(priority: .userInitiated) {
                     try await MediaConverter.convertToWAV(url)
@@ -77,6 +82,7 @@ final class AudioFileController {
                 if Task.isCancelled { return }
 
                 phase = .working(L("Wird transkribiert ..."))
+                FileProgress.shared.begin(.file, stage: .transcribing, plan: .init(duration: wav.duration, separates: false, summarizes: false))
                 let raw = try await LocalTranscriptionService.transcribe(
                     audioURL: wav.url,
                     language: language,
@@ -110,6 +116,16 @@ final class AudioFileController {
                 phase = .failed(error.localizedDescription)
             }
         }
+    }
+
+    /// Fork: das Ergebnis einer Datei, in der nur eine Person spricht.
+    func showSingleVoice(_ record: MeetingRecord, text: String, fileName: String, appState: AppState) {
+        task?.cancel()
+        self.fileName = fileName
+        duration = record.duration
+        transcript = text
+        singleVoice = record
+        finish(text, mode: .tapTalk, appState: appState)
     }
 
     /// Für `AudioFileQueue`: erst fertig, wenn auch Dateien und Webhook erledigt sind.

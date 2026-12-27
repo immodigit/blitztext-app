@@ -23,11 +23,14 @@ struct AudioFileView: View {
                     case .idle:
                         EmptyView()
                     case .working(let message):
-                        HStack(spacing: 10) {
-                            ProgressView().controlSize(.small)
-                            Text(message)
-                                .font(.ui(12.5))
-                                .foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 10) {
+                                ProgressView().controlSize(.small)
+                                Text(message)
+                                    .font(.ui(12.5))
+                                    .foregroundStyle(.secondary)
+                            }
+                            FileProgressBar()
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(14)
@@ -41,22 +44,18 @@ struct AudioFileView: View {
                             .glassPanel()
                     case .done:
                         result
+                        if let record = controller.singleVoice {
+                            MeetingVoicesSection(meeting: appState.meeting, record: record, service: .shared)
+                        }
                     }
 
                     Text("Die Datei wird auf diesem Mac transkribiert und nicht ver\u{00E4}ndert.")
                         .font(.ui(11))
                         .foregroundStyle(.tertiary)
 
-                    // An interview here becomes one block of text; the meeting evaluation
-                    // separates the people.
-                    Button {
-                        NotificationCenter.default.post(name: .chooseMeetingAudioFile, object: nil)
-                    } label: {
-                        Label("Mehrere Personen? Als Meeting auswerten ...", systemImage: "person.2.wave.2")
-                    }
-                    .buttonStyle(.subtle)
-                    .disabled(controller.isWorking || !appState.meeting.canEvaluateFile)
-                    .help(appState.meeting.evaluateFileHelp)
+                    // Fork: Dateien werden immer nach Personen getrennt (`AudioFileQueue`), der Knopf
+                    // „Mehrere Personen?“ des Originals entfällt.
+                    NotSeparatedNote(appState: appState)
                 }
                 .padding(16)
             }
@@ -72,7 +71,6 @@ struct AudioFileView: View {
                         .font(.ui(12, .medium))
                 }
                 .buttonStyle(.glassAction)
-                .disabled(controller.isWorking)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)

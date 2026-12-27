@@ -69,7 +69,7 @@ Der Workflow ist nicht aktiv.
 | `source` | `voiceMessage`, `dictation` oder `rewrite` |
 | `workflow` | Nur bei Diktat/Umformung: `transcription`, `localTranscription`, `textImprover`, `dampfAblassen`, `emojiText` |
 | `createdAt` | Zeitpunkt des Versands (ISO 8601, UTC) |
-| `text` | Das fertige Transkript bzw. die Umformung. |
+| `text` | Das fertige Transkript bzw. die Umformung. Bei Dateien mit mehreren Personen steht vor jedem Absatz der Name („Anna: …“ oder „Person 2: …“). |
 | `transcription` | `local` (auf dem Mac) oder `openai` |
 | `fileName` | Nur bei Sprachnachrichten: Name der Originaldatei |
 | `recordedAt` | Aufnahmezeitpunkt **aus den Audio-Metadaten**, nie aus dem Dateisystem. Bei Exporten ist der Dateizeitstempel das Exportdatum. Fehlt das Feld, ist der Zeitpunkt unbekannt. |
