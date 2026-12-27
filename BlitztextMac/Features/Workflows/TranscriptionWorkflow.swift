@@ -2,9 +2,8 @@ import Foundation
 import AppKit
 import Observation
 import OSLog
-import BlitztextCore
 
-private let transcriptionLogger = Logger(subsystem: "app.blitztext.mac", category: "Transcription")
+private let tapTalkLogger = Logger(subsystem: "app.blitztext.mac", category: "TapTalk")
 
 private func elapsedMilliseconds(since start: Date, until end: Date = Date()) -> Int {
     Int((end.timeIntervalSince(start) * 1000).rounded())
@@ -20,125 +19,77 @@ final class TranscriptionWorkflow: Workflow {
     var onOutput: WorkflowOutputHandler?
     var onPhaseChange: WorkflowPhaseChangeHandler?
 
-    private let recorder = AudioRecorder()
-    private let customTerms: [String]
+    private let dictation: DictationRun
     private let language: String
-    private let backend: TranscriptionBackend
     private let localModelName: String
-    private var transcriptionTask: Task<Void, Never>?
+    private let postProcessor: TranscriptPostProcessor
 
     init(
-        type: WorkflowType = .transcription,
-        customTerms: [String] = [],
+        type: WorkflowType = .tapTalk,
         language: String = "de",
-        backend: TranscriptionBackend = .remote,
-        localModelName: String = LocalTranscriptionService.recommendedFastModelName
+        localModelName: String = LocalTranscriptionService.initialModelName,
+        postProcessor: TranscriptPostProcessor = TranscriptPostProcessor(correctCustomTerms: false, removeFillerWords: false)
     ) {
         self.type = type
-        self.customTerms = customTerms
         self.language = language
-        self.backend = backend
         self.localModelName = localModelName
+        self.postProcessor = postProcessor
+        dictation = DictationRun(recorder: AudioRecorder())
+        dictation.onPhase = { [weak self] phase in self?.phase = phase }
+        dictation.onOutput = { [weak self] text in self?.onOutput?(text) }
     }
 
     func start() {
-        // Erst aufnehmen, dann Phase setzen: Der Status-Handler liest beim
-        // Phasenwechsel `isRecording` — läuft die Aufnahme noch nicht, würde er
-        // fälschlich "Verarbeitung" statt "Aufnahme" melden (kein Wellenform-HUD).
-        recorder.startRecording()
-
-        if let error = recorder.errorMessage {
-            phase = .error(error)
-            return
-        }
-
-        phase = .running("Aufnahme läuft ...")
+        dictation.start()
     }
 
     func stop() {
-        if recorder.isRecording {
-            recorder.stopRecording()
-            guard !TranscriptionQualityService.shouldRejectRecording(duration: recorder.lastRecordingDuration) else {
-                recorder.discardRecording()
-                phase = .error("Keine Aufnahme erkannt.")
-                return
-            }
-            transcribe()
-        } else {
-            transcriptionTask?.cancel()
-            phase = .idle
-        }
+        dictation.stop(processing: transcribe)
     }
 
     func reset() {
-        transcriptionTask?.cancel()
-        if recorder.isRecording {
-            recorder.stopRecording()
-        }
-        recorder.discardRecording()
-        phase = .idle
+        dictation.cancel()
     }
 
-    var isRecording: Bool { recorder.isRecording }
-    var audioLevel: Float { recorder.audioLevel }
+    var isRecording: Bool { dictation.isRecording }
+    var audioLevel: Float { dictation.audioLevel }
 
-    private func transcribe() {
-        guard let url = recorder.recordingURL else {
-            phase = .error("Keine Aufnahme vorhanden.")
-            return
-        }
-
-        phase = .running(backend == .local ? "Wird lokal transkribiert ..." : "Wird transkribiert ...")
-        let recordingDuration = recorder.lastRecordingDuration
-        let vocabularyHints = recordingDuration >= 0.9 ? customTerms : []
-        let requestLanguage = language
+    private func transcribe(
+        _ recording: URL,
+        seconds recordingDuration: TimeInterval,
+        step: @escaping @MainActor (String) -> Void
+    ) async throws -> String? {
         let stopTime = Date()
-
-        transcriptionTask = Task(priority: .userInitiated) {
-            defer {
-                try? FileManager.default.removeItem(at: url)
+        do {
+            let text = try await LocalTranscriptionService.transcribe(
+                audioURL: recording,
+                language: language,
+                modelName: localModelName
+            ) {
+                step(LocalTranscriptionService.slowPreparationMessage)
             }
 
-            let requestStart = Date()
-            do {
-                let text: String
-                switch backend {
-                case .remote:
-                    text = try await TranscriptionService.transcribe(
-                        audioURL: url,
-                        customTerms: vocabularyHints,
-                        language: requestLanguage
-                    )
-                case .local:
-                    text = try await LocalTranscriptionService.shared.transcribe(
-                        audioURL: url,
-                        language: requestLanguage,
-                        modelName: localModelName
-                    )
-                }
-                try Task.checkCancellation()
-
-                let responseReceivedAt = Date()
-                let cleaned = TranscriptionQualityService.cleanedTranscript(text)
-                guard !TranscriptionQualityService.isLikelyArtifact(cleaned, recordingDuration: recordingDuration) else {
-                    transcriptionLogger.info(
-                        "Transcription rejected short artifact after \(elapsedMilliseconds(since: stopTime)) ms"
-                    )
-                    phase = .error("Keine Aufnahme erkannt.")
-                    return
-                }
-
-                transcriptionLogger.info(
-                    "Transcription ready in \(elapsedMilliseconds(since: stopTime, until: responseReceivedAt)) ms (request \(elapsedMilliseconds(since: requestStart, until: responseReceivedAt)) ms)"
+            let responseReceivedAt = Date()
+            let cleaned = TranscriptionQualityService.cleanedTranscript(text)
+            guard !TranscriptionQualityService.isLikelyArtifact(cleaned, recordingDuration: recordingDuration) else {
+                tapTalkLogger.info(
+                    "TapTalk rejected short artifact after \(elapsedMilliseconds(since: stopTime)) ms"
                 )
-                phase = .done(cleaned)
-                onOutput?(cleaned)
-            } catch {
-                transcriptionLogger.error(
-                    "Transcription failed after \(elapsedMilliseconds(since: stopTime)) ms: \(error.localizedDescription, privacy: .private)"
-                )
-                phase = .error(error.localizedDescription)
+                return nil
             }
+
+            let processed = postProcessor.process(cleaned)
+            guard !processed.isEmpty else { return nil }
+
+            tapTalkLogger.info(
+                "TapTalk ready in \(elapsedMilliseconds(since: stopTime, until: responseReceivedAt)) ms"
+            )
+            return processed
+        } catch {
+            tapTalkLogger.error(
+                "TapTalk failed after \(elapsedMilliseconds(since: stopTime)) ms: \(error.localizedDescription, privacy: .public)"
+            )
+            throw error
         }
     }
 }

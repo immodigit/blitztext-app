@@ -1,5 +1,8 @@
 import Foundation
+import OSLog
 import WhisperKit
+
+private let speechLogger = Logger(subsystem: "app.blitztext.mac", category: "Recording")
 
 struct LocalTranscriptionModel: Identifiable, Hashable {
     let id: String
@@ -16,32 +19,30 @@ struct LocalTranscriptionModel: Identifiable, Hashable {
         Self.displayName(for: id)
     }
 
-    var installStateLabel: String {
-        isInstalled ? "Installiert" : "Nicht installiert"
+    var isParakeet: Bool {
+        id == ParakeetTranscriber.modelName
     }
 
-    var shortDisplayName: String {
-        if id.contains("small") {
-            return "Whisper Small"
-        }
-        if id.contains("base") {
-            return "Whisper Base"
-        }
-        if id.contains("tiny") {
-            return "Whisper Tiny"
-        }
-        if id.contains("turbo") {
-            return "Whisper Turbo"
-        }
-        if id.contains("large-v3") {
-            return "Whisper Large"
-        }
-        return displayName
+    var rating: LocalModelRating? {
+        LocalModelRating.rating(for: id)
+    }
+
+    var isRecommended: Bool {
+        id == SpeechModelRecommendation.modelName()
+    }
+
+    /// The same entry in the menu bar and in the settings; the recommended model gets a star.
+    var pickerLabel: String {
+        let name = isRecommended ? "\(displayName) \u{2605}" : displayName
+        return isInstalled ? name : L("\(name) (nicht installiert)")
     }
 
     static func displayName(for modelName: String) -> String {
-        if modelName.contains("small") {
-            return "Whisper Small"
+        if modelName == ParakeetTranscriber.modelName {
+            return ParakeetTranscriber.displayName
+        }
+        if let cohere = CohereTranscriber.model(named: modelName) {
+            return cohere.displayName
         }
         if modelName.contains("base") {
             return "Whisper Base"
@@ -49,7 +50,8 @@ struct LocalTranscriptionModel: Identifiable, Hashable {
         if modelName.contains("tiny") {
             return "Whisper Tiny"
         }
-        if modelName.contains("turbo") {
+        // OpenAI's large-v3-turbo, released 2024-09-30; Argmax ships it in two builds.
+        if modelName.contains("large-v3-v20240930") {
             return "Whisper Large v3 Turbo"
         }
         if modelName.contains("large-v3") {
@@ -62,20 +64,90 @@ struct LocalTranscriptionModel: Identifiable, Hashable {
     }
 }
 
-enum LocalTranscriptionError: LocalizedError {
+/// Ratings of the offered models; the scales and sources are on `LocalModelRating`.
+extension LocalModelRating {
+    static func rating(for modelName: String) -> LocalModelRating? {
+        if let cohere = CohereTranscriber.model(named: modelName) {
+            let languages = L("Erkennt die Sprache selbst oder nutzt die eingestellte: Deutsch, Englisch und 12 weitere Sprachen.")
+            let source = L("Richtwerte aus einer Messung von Blitztext auf einem Mac mit M5, nicht auf diesem Mac gemessen.")
+            switch cohere {
+            case .nano:
+                return LocalModelRating(speed: 0.71, wordErrorRate: 3.84, sizeLabel: "~530 MB", languages: languages, source: source)
+            }
+        }
+        if modelName == ParakeetTranscriber.modelName {
+            let languages = L("Erkennt die Sprache selbst: Deutsch, Englisch und 23 weitere europäische Sprachen.")
+            if ParakeetTranscriber.usesLegacyModel {
+                return LocalModelRating(speed: 0.95, wordErrorRate: 5.8, sizeLabel: "~460 MB", languages: languages)
+            }
+            return LocalModelRating(
+                speed: 0.95, wordErrorRate: 4.56, sizeLabel: "~630 MB", languages: languages,
+                source: L("Richtwerte aus einer Messung von Blitztext auf einem Mac mit M5, nicht auf diesem Mac gemessen.")
+            )
+        }
+        if modelName.contains("large-v3-v20240930_turbo") {
+            return LocalModelRating(speed: 0.52, wordErrorRate: 6.8, sizeLabel: "632 MB")
+        }
+        if modelName.contains("large-v3-v20240930") {
+            return LocalModelRating(speed: 0.44, wordErrorRate: 6.8, sizeLabel: "626 MB")
+        }
+        return nil
+    }
+}
+
+/// Maps the recommendation rule (`SpeechModelRecommendation.choice`) to a model name.
+extension SpeechModelRecommendation {
+    static func modelName(
+        appleSilicon: Bool = CohereTranscriber.isSupported,
+        memoryGB: Int = LocalModelVariant.installedMemoryGB
+    ) -> String {
+        switch choice(appleSilicon: appleSilicon, memoryGB: memoryGB) {
+        case .parakeet: return ParakeetTranscriber.modelName
+        case .cohereNano: return CohereSpeechModel.nano.rawValue
+        }
+    }
+
+    static var label: String { L("Empfohlen f\u{00FC}r deinen Mac") }
+    /// One line for the settings and the setup assistant, with the same star as the menu.
+    static func line(selected: String, recommended: String = modelName()) -> String {
+        if LocalTranscriptionService.normalizedModelName(selected) == recommended {
+            return "\u{2605} \(label)."
+        }
+        return "\u{2605} \(label): \(LocalTranscriptionModel.displayName(for: recommended))."
+    }
+
+    /// Meetings place every word with a person by its time, and only Parakeet gives word times.
+    static var meetingNote: String { L("Meetings nehmen immer \(ParakeetTranscriber.displayName): Nur dieses Modell liefert die Zeit jedes Wortes, damit Blitztext die Personen trennen kann.") }
+}
+
+enum LocalTranscriptionError: LocalizedError, NoSpeechVerdict {
     case modelMissing(URL)
     case downloadedModelInvalid(String)
     case noText
+    case noSpeech
 
     var errorDescription: String? {
         switch self {
         case .modelMissing(let url):
-            return "Lokales Modell fehlt: \(url.path)"
+            return L("Lokales Modell fehlt: \(url.path)")
         case .downloadedModelInvalid(let modelName):
-            return "Das geladene Modell ist unvollständig: \(modelName)"
+            return L("Das geladene Modell ist unvollständig: \(modelName)")
         case .noText:
-            return "Das lokale Modell hat keinen Text erkannt."
+            return Self.withQuietMicrophoneHint(L("Das lokale Modell hat keinen Text erkannt."))
+        case .noSpeech:
+            return Self.withQuietMicrophoneHint(L("In der Aufnahme war keine Sprache zu hören."))
         }
+    }
+
+    /// Adds the likely reason when macOS records very quietly.
+    private static func withQuietMicrophoneHint(_ message: String) -> String {
+        guard case .quiet(let percent) = MicrophoneCheck.issue else { return message }
+        return message.appendingSentence(L("Das Mikrofon ist sehr leise eingestellt (\(percent) %), im Menü lässt es sich lauter stellen."))
+    }
+
+    var meansNoSpeech: Bool {
+        if case .noSpeech = self { return true }
+        return false
     }
 }
 
@@ -84,27 +156,70 @@ actor LocalTranscriptionService {
 
     static let defaultModelName = "openai_whisper-large-v3-v20240930_626MB"
     static let fastModelName = "openai_whisper-large-v3-v20240930_turbo_632MB"
-    static let recommendedFastModelName = "openai_whisper-small_216MB"
+    /// What a new Mac starts with: Parakeet Ultra, faster and more accurate than Whisper.
+    static var initialModelName: String {
+        ParakeetTranscriber.modelName
+    }
+
+    /// WhisperKit writes past the end of a buffer on Intel Macs and crashes the app (public
+    /// issue #30), so Intel Macs only get Parakeet.
+    static var whisperIsSupported: Bool {
+        #if arch(arm64)
+        return true
+        #else
+        return false
+        #endif
+    }
     static let modelRepo = "argmaxinc/whisperkit-coreml"
-    static let supportedModelNames = [
-        recommendedFastModelName,
-        fastModelName,
-        defaultModelName
-    ]
+    /// Both builds of Whisper large-v3-turbo carry the same 4-bit weights, so the app lists
+    /// them as one model. The streaming build runs about 1.5x faster, but Argmax does not
+    /// support it on M1, so M1 and Intel Macs get the plain build.
+    static let turboModelNames = [fastModelName, defaultModelName]
+
+    static var preferredTurboModelName: String {
+        hasFastTurboSupport ? fastModelName : defaultModelName
+    }
+
+    private static let hasFastTurboSupport: Bool = {
+        var size = 0
+        guard sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0) == 0, size > 0 else { return false }
+        var bytes = [CChar](repeating: 0, count: size)
+        guard sysctlbyname("machdep.cpu.brand_string", &bytes, &size, nil, 0) == 0 else { return false }
+        let brand = String(cString: bytes)
+        return brand.hasPrefix("Apple M") && !brand.hasPrefix("Apple M1")
+    }()
+
+    /// The one turbo entry: the build already selected and on disk, else a downloaded one,
+    /// else the build for this Mac.
+    static func turboModelName(selected: String) -> String {
+        if turboModelNames.contains(selected), isModelInstalled(selected) {
+            return selected
+        }
+        if isModelInstalled(preferredTurboModelName) {
+            return preferredTurboModelName
+        }
+        return turboModelNames.first(where: { isModelInstalled($0) }) ?? preferredTurboModelName
+    }
+
+    static func supportedModelNames(selected: String) -> [String] {
+        guard whisperIsSupported else { return [ParakeetTranscriber.modelName] }
+        return [ParakeetTranscriber.modelName]
+            + CohereTranscriber.offeredModels.map(\.rawValue)
+            + [turboModelName(selected: selected)]
+    }
     static let modelPageURL = URL(
         string: "https://huggingface.co/argmaxinc/whisperkit-coreml/tree/main/openai_whisper-large-v3-v20240930_626MB"
     )!
     static let fastModelPageURL = URL(
         string: "https://huggingface.co/argmaxinc/whisperkit-coreml/tree/main/openai_whisper-large-v3-v20240930_turbo_632MB"
     )!
-    static let recommendedFastModelPageURL = URL(
-        string: "https://huggingface.co/argmaxinc/whisperkit-coreml/tree/main/openai_whisper-small_216MB"
-    )!
 
     static func modelPageURL(for modelName: String) -> URL {
         switch normalizedModelName(modelName) {
-        case recommendedFastModelName:
-            return recommendedFastModelPageURL
+        case ParakeetTranscriber.modelName:
+            return ParakeetTranscriber.modelPageURL
+        case let name where CohereTranscriber.model(named: name) != nil:
+            return CohereTranscriber.model(named: name)!.modelPageURL
         case fastModelName:
             return fastModelPageURL
         case defaultModelName:
@@ -115,6 +230,8 @@ actor LocalTranscriptionService {
     }
 
     private var whisperKit: WhisperKit?
+    private var pipelineTask: Task<WhisperKit, Error>?
+    private var pipelineTaskModelName: String?
     private var loadedModelName: String?
 
     static var isModelInstalled: Bool {
@@ -122,76 +239,53 @@ actor LocalTranscriptionService {
     }
 
     static func modelURL(named modelName: String) -> URL {
-        AppSupportPaths.whisperKitModelsDirectoryURL.appendingPathComponent(normalizedModelName(modelName), isDirectory: true)
+        if normalizedModelName(modelName) == ParakeetTranscriber.modelName {
+            return ParakeetTranscriber.modelsDirectoryURL
+        }
+        if let cohere = CohereTranscriber.model(named: normalizedModelName(modelName)) {
+            return CohereTranscriber.directory(for: cohere)
+        }
+        return AppSupportPaths.whisperKitModelsDirectoryURL.appendingPathComponent(normalizedModelName(modelName), isDirectory: true)
     }
 
     static func isModelInstalled(_ modelName: String) -> Bool {
-        isUsableModel(at: modelURL(named: modelName))
+        if normalizedModelName(modelName) == ParakeetTranscriber.modelName {
+            return ParakeetTranscriber.isInstalled
+        }
+        if let cohere = CohereTranscriber.model(named: normalizedModelName(modelName)) {
+            // Never on Intel, not even a download copied over from another Mac.
+            return CohereTranscriber.isSupported && CohereTranscriber.isInstalled(cohere)
+        }
+        return isUsableModel(at: modelURL(named: modelName))
     }
 
     static func normalizedModelName(_ modelName: String) -> String {
         let trimmed = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? recommendedFastModelName : trimmed
-    }
-
-    // MARK: - RAM-Anforderungen
-    //
-    // Die "MB" im Modellnamen sind die Download-Größe auf der Platte, NICHT der
-    // Speicherbedarf beim Laden. WhisperKit lädt/prewarmt das Modell über
-    // CoreML/ANE, was ein Vielfaches der Dateigröße an RAM belegt. Auf einem Mac
-    // mit zu wenig Speicher killt macOS beim Laden den Prozess (nicht abfangbar)
-    // — die App startet dann scheinbar nicht mehr. Deshalb gaten wir Download
-    // und Prewarm über diese Schwellen.
-
-    static let bytesPerGB: Double = 1_073_741_824
-
-    /// Empfohlener Mindest-RAM (in GB), um dieses Modell zuverlässig zu laden.
-    static func recommendedRAMGB(for modelName: String) -> Int {
-        let name = normalizedModelName(modelName)
-        if name.contains("large-v3") || name.contains("turbo") {
-            return 16
-        }
-        return 8
-    }
-
-    /// Physischer RAM dieses Macs in GB (gerundet).
-    static var systemRAMGB: Int {
-        Int((Double(ProcessInfo.processInfo.physicalMemory) / bytesPerGB).rounded())
-    }
-
-    /// True, wenn dieser Mac genug RAM für das Modell hat (mit kleiner Toleranz
-    /// gegen Rundung, damit ein 16-GB-Mac die 16-GB-Schwelle knapp erfüllt).
-    static func systemMeetsRAMRequirement(for modelName: String) -> Bool {
-        let systemGB = Double(ProcessInfo.processInfo.physicalMemory) / bytesPerGB
-        return systemGB + 0.5 >= Double(recommendedRAMGB(for: modelName))
-    }
-
-    /// Speicherhungrige Modelle (Large/Turbo). Diese werden nie blind beim
-    /// Programmstart vorgeladen — sonst riskiert man den Start-Brick auch auf
-    /// Macs, die die RAM-Schwelle nominell erfüllen.
-    static func isMemoryHeavyModel(_ modelName: String) -> Bool {
-        recommendedRAMGB(for: modelName) >= 16
-    }
-
-    /// Ob dieses Modell beim Start gefahrlos vorgeladen werden darf.
-    static func isSafeToPrewarmOnLaunch(_ modelName: String) -> Bool {
-        !isMemoryHeavyModel(modelName) && systemMeetsRAMRequirement(for: modelName)
+        return trimmed.isEmpty ? initialModelName : trimmed
     }
 
     static func installedModels() -> [LocalTranscriptionModel] {
         let directory = AppSupportPaths.whisperKitModelsDirectoryURL
-        let urls = (try? FileManager.default.contentsOfDirectory(
+        // A Whisper download from an earlier version is never used on Intel, not even as fallback.
+        let urls = whisperIsSupported ? (try? FileManager.default.contentsOfDirectory(
             at: directory,
             includingPropertiesForKeys: [.isDirectoryKey],
             options: [.skipsHiddenFiles]
-        )) ?? []
+        )) ?? [] : []
 
-        return urls
-            .filter { isUsableModel(at: $0) }
+        let parakeet = ParakeetTranscriber.isInstalled
+            ? [LocalTranscriptionModel(id: ParakeetTranscriber.modelName, url: ParakeetTranscriber.modelsDirectoryURL)]
+            : []
+        // Only offered models count; a 2B folder of a preview build is ignored and removed at launch.
+        let cohere = CohereSpeechModel.allCases
+            .filter { CohereTranscriber.isSupported && CohereTranscriber.isInstalled($0) }
+            .map { LocalTranscriptionModel(id: $0.rawValue, url: CohereTranscriber.directory(for: $0)) }
+
+        return parakeet + cohere + urls
+            // Whisper Small left in 1.20; a folder that could not be deleted is never offered.
+            .filter { $0.lastPathComponent != WhisperSmallRetirement.modelName && isUsableModel(at: $0) }
             .map { LocalTranscriptionModel(id: $0.lastPathComponent, url: $0) }
             .sorted { lhs, rhs in
-                if lhs.id == recommendedFastModelName { return true }
-                if rhs.id == recommendedFastModelName { return false }
                 if lhs.id == fastModelName { return true }
                 if rhs.id == fastModelName { return false }
                 if lhs.id == defaultModelName { return true }
@@ -200,11 +294,12 @@ actor LocalTranscriptionService {
             }
     }
 
-    static func modelOptions() -> [LocalTranscriptionModel] {
+    static func modelOptions(selected: String) -> [LocalTranscriptionModel] {
         var seen = Set<String>()
         let installed = installedModels()
         let installedByID = Dictionary(uniqueKeysWithValues: installed.map { ($0.id, $0) })
-        let orderedIDs = supportedModelNames + installed.map(\.id)
+        let orderedIDs = supportedModelNames(selected: normalizedModelName(selected))
+            + installed.map(\.id).filter { !turboModelNames.contains($0) }
 
         return orderedIDs.compactMap { modelName in
             let normalizedName = normalizedModelName(modelName)
@@ -231,15 +326,18 @@ actor LocalTranscriptionService {
         return installedModels().first?.id ?? normalizedName
     }
 
-    static func shouldAutoSelectRecommendedFastModel(currentModelName: String) -> Bool {
-        guard isModelInstalled(recommendedFastModelName) else {
-            return false
-        }
-
-        return currentModelName == defaultModelName || currentModelName == fastModelName
-    }
-
     func prepare(modelName: String) async throws {
+        let resolved = Self.resolvedModelName(modelName)
+        if let cohere = CohereTranscriber.model(named: resolved) {
+            try await CohereTranscriber.shared.prepare(cohere)
+            return
+        }
+        // The Cohere model goes from memory as soon as another model is in use.
+        await CohereTranscriber.shared.unload()
+        if resolved == ParakeetTranscriber.modelName {
+            try await ParakeetTranscriber.shared.prepare()
+            return
+        }
         _ = try await pipeline(modelName: modelName)
     }
 
@@ -248,6 +346,20 @@ actor LocalTranscriptionService {
         progressHandler: @escaping @Sendable (Double) -> Void
     ) async throws -> URL {
         let normalizedName = Self.normalizedModelName(modelName)
+        if normalizedName == ParakeetTranscriber.modelName {
+            try await ParakeetTranscriber.shared.download(progressHandler: progressHandler)
+            guard ParakeetTranscriber.isInstalled else {
+                throw LocalTranscriptionError.downloadedModelInvalid(normalizedName)
+            }
+            return ParakeetTranscriber.modelsDirectoryURL
+        }
+        if let cohere = CohereTranscriber.model(named: normalizedName) {
+            try await CohereTranscriber.shared.download(cohere, progressHandler: progressHandler)
+            guard Self.isModelInstalled(normalizedName) else {
+                throw LocalTranscriptionError.downloadedModelInvalid(normalizedName)
+            }
+            return CohereTranscriber.directory(for: cohere)
+        }
         let destinationURL = Self.modelURL(named: normalizedName)
 
         if Self.isUsableModel(at: destinationURL) {
@@ -267,10 +379,15 @@ actor LocalTranscriptionService {
         try fileManager.createDirectory(at: downloadRoot, withIntermediateDirectories: true)
 
         do {
+            HuggingFaceAccess.prepare()
             let downloadedURL = try await WhisperKit.download(
                 variant: normalizedName,
                 downloadBase: downloadRoot,
-                from: Self.modelRepo
+                from: Self.modelRepo,
+                // Empty, not nil: with nil, swift-transformers sends the token from the user's
+                // Hugging Face folder or environment.
+                token: HuggingFaceAccess.noToken,
+                endpoint: HuggingFaceAccess.endpoint
             ) { progress in
                 let fraction = progress.fractionCompleted
                 progressHandler(fraction.isFinite ? fraction : 0)
@@ -299,120 +416,124 @@ actor LocalTranscriptionService {
         }
     }
 
-    /// Fortschritt der laufenden Transkription (0…1), für die Fortschrittsanzeige.
-    func currentProgressFraction() -> Double {
-        whisperKit?.progress.fractionCompleted ?? 0
+    /// Folders that removing `modelName` deletes (Settings > Modelle): a Whisper model's
+    /// folder, or all Cohere downloads. Empty for Parakeet, which stays.
+    static func removableFolders(for modelName: String) -> [URL] {
+        let name = normalizedModelName(modelName)
+        if name == ParakeetTranscriber.modelName { return [] }
+        if CohereTranscriber.model(named: name) != nil { return [CohereTranscriber.parentDirectory] }
+        return [modelURL(named: name)]
     }
 
-    func transcribe(audioURL: URL, language: String, modelName: String) async throws -> String {
-        try await transcribeWithSegments(audioURL: audioURL, language: language, modelName: modelName).text
+    /// Removes a downloaded Whisper or Cohere model; Parakeet is never removed. The model goes
+    /// from memory first. The caller switches dictation to another model before (`AppState`),
+    /// and offers this only while no dictation or audio file is being transcribed.
+    func removeModel(named modelName: String) async throws {
+        let name = Self.normalizedModelName(modelName)
+        guard name != ParakeetTranscriber.modelName else { return }
+        if CohereTranscriber.model(named: name) != nil {
+            try await CohereTranscriber.shared.removeDownloads()
+            return
+        }
+        if loadedModelName == name {
+            whisperKit = nil
+            loadedModelName = nil
+        }
+        if pipelineTaskModelName == name {
+            pipelineTask = nil
+            pipelineTaskModelName = nil
+        }
+        try SpeechModelRemoval.remove(Self.removableFolders(for: name))
     }
 
-    /// Transkription samt Zeitsegmenten (für Untertitel/Timestamps).
-    func transcribeWithSegments(
-        audioURL: URL,
-        language: String,
-        modelName: String
-    ) async throws -> (text: String, segments: [(start: Double, end: Double, text: String)]) {
+    /// - Parameter requireSpeech: On for live dictations only. Audio files, including a kept
+    ///   recording (`UnfinishedRecordings`), always reach the model.
+    /// - Parameter language: The language setting. A code such as "de" goes to Parakeet as a
+    ///   hint; `TranscriptionSettings.automaticLanguage` sends none, and the model decides per
+    ///   dictation.
+    func transcribe(audioURL: URL, language: String, modelName: String, requireSpeech: Bool = true) async throws -> String {
+        // Every model invents text on a recording without speech, so none of them runs on an
+        // accidental shortcut. Longer dictations always reach the model, as on iOS: they may
+        // just be quiet (a low input volume, a whisper).
+        if requireSpeech, HallucinationFilter.isAccidentalRecording(audioURL) {
+            speechLogger.info("No speech in a dictation under 3 s, no model run")
+            throw LocalTranscriptionError.noSpeech
+        }
         let resolvedLanguage = language.trimmingCharacters(in: .whitespacesAndNewlines)
-        let decodeOptions = DecodingOptions(
-            task: .transcribe,
-            language: resolvedLanguage.isEmpty ? nil : resolvedLanguage
-        )
+        let padded = AudioPadding.paddedCopy(of: audioURL)
+        defer { if let padded { try? FileManager.default.removeItem(at: padded) } }
+        let audioURL = padded ?? audioURL
 
-        let pipeline = try await pipeline(modelName: modelName)
-        let results = try await pipeline.transcribe(
-            audioPath: audioURL.path,
-            decodeOptions: decodeOptions
-        )
-        let text = results
-            .map(\.text)
-            .joined(separator: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let text: String
+        let resolvedModel = Self.resolvedModelName(modelName)
+        if let cohere = CohereTranscriber.model(named: resolvedModel) {
+            let raw = try await CohereTranscriber.shared.transcribe(audioURL: audioURL, language: resolvedLanguage, model: cohere)
+            text = HallucinationFilter.removingTrailingCredits(raw)
+        } else if resolvedModel == ParakeetTranscriber.modelName {
+            await CohereTranscriber.shared.unload()
+            let raw = try await ParakeetTranscriber.shared.transcribe(audioURL: audioURL, language: resolvedLanguage)
+            text = HallucinationFilter.removingTrailingCredits(raw)
+        } else {
+            await CohereTranscriber.shared.unload()
+            let pipeline = try await pipeline(modelName: modelName)
+            switch try await WhisperDictation.run(pipeline, audioPath: audioURL.path) {
+            case .text(let whisperText):
+                text = whisperText
+            case .inventedOnSilence:
+                // A cough or click that passed the speech check: no speech, so a short
+                // recording goes instead of being kept as "Aufnahme ohne Text".
+                throw LocalTranscriptionError.noSpeech
+            }
+        }
 
         guard !text.isEmpty else {
             throw LocalTranscriptionError.noText
         }
+        return text
+    }
 
-        let segments = results.flatMap { $0.segments }.map {
-            (start: Double($0.start),
-             end: Double($0.end),
-             text: $0.text.trimmingCharacters(in: .whitespacesAndNewlines))
+    /// True once the model is loaded and compiled for this Mac, so a transcription
+    /// starts right away.
+    func isReady(modelName: String) async -> Bool {
+        let resolvedModelName = Self.resolvedModelName(modelName)
+        if resolvedModelName == ParakeetTranscriber.modelName {
+            return await ParakeetTranscriber.shared.isReady
         }
-
-        return (text, segments)
+        if let cohere = CohereTranscriber.model(named: resolvedModelName) {
+            return await CohereTranscriber.shared.isReady(cohere)
+        }
+        return whisperKit != nil && loadedModelName == resolvedModelName
     }
 
-    /// Transkript einer Gesprächsaufnahme: Text und Segmente wie bei
-    /// `transcribeWithSegments`, dazu die lokale Sprecherzuordnung.
-    /// `analysis` ist nil, wenn die Sprechererkennung scheitert — das Transkript
-    /// soll daran nicht hängen bleiben (`speakerError` sagt, warum).
-    struct ConversationTranscript: Sendable {
-        let text: String
-        let segments: [(start: Double, end: Double, text: String)]
-        let analysis: SpeakerAnalysis?
-        let speakerError: String?
-    }
-
-    func transcribeConversation(
+    /// Transcribes and calls `onSlowPreparation` once if the model is still not ready
+    /// after `delay`. After a macOS update Core ML recompiles every model for the
+    /// Neural Engine, which can take minutes; without a hint the app looks stuck.
+    static func transcribe(
         audioURL: URL,
         language: String,
         modelName: String,
-        clipsDirectory: URL,
-        onSpeakerPhase: @escaping @Sendable () async -> Void
-    ) async throws -> ConversationTranscript {
-        let resolvedLanguage = language.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Wort-Zeitstempel braucht die Sprecherzuordnung, um mitten im Satz
-        // wechseln zu können; VAD-Chunking schneidet an Sprechpausen.
-        let decodeOptions = DecodingOptions(
-            task: .transcribe,
-            language: resolvedLanguage.isEmpty ? nil : resolvedLanguage,
-            wordTimestamps: true,
-            chunkingStrategy: .vad
-        )
-
-        let pipeline = try await pipeline(modelName: modelName)
-        let audio = try AudioProcessor.loadAudioAsFloatArray(fromPath: audioURL.path)
-        let results = try await pipeline.transcribe(audioArray: audio, decodeOptions: decodeOptions)
-
-        let text = results
-            .map(\.text)
-            .joined(separator: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else {
-            throw LocalTranscriptionError.noText
+        slowPreparationAfter delay: Duration = .seconds(8),
+        requireSpeech: Bool = true,
+        onSlowPreparation: @escaping @MainActor () -> Void
+    ) async throws -> String {
+        let watcher = Task {
+            try await Task.sleep(for: delay)
+            if await !shared.isReady(modelName: modelName) {
+                await onSlowPreparation()
+            }
         }
-        let segments = results.flatMap { $0.segments }.map {
-            (start: Double($0.start),
-             end: Double($0.end),
-             text: $0.text.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
-
-        try Task.checkCancellation()
-        await onSpeakerPhase()
-        do {
-            let analysis = try await SpeakerRecognitionService.shared.analyze(
-                audio: audio,
-                transcription: results,
-                clipsDirectory: clipsDirectory
-            )
-            return ConversationTranscript(text: text, segments: segments, analysis: analysis, speakerError: nil)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            return ConversationTranscript(
-                text: text,
-                segments: segments,
-                analysis: nil,
-                speakerError: error.localizedDescription
-            )
-        }
+        defer { watcher.cancel() }
+        return try await shared.transcribe(audioURL: audioURL, language: language, modelName: modelName, requireSpeech: requireSpeech)
     }
 
+    static var slowPreparationMessage: String { L("Spracherkennung wird vorbereitet. Nach einem macOS-Update dauert das einmalig einige Minuten, bitte Blitztext nicht beenden.") }
     private func pipeline(modelName: String) async throws -> WhisperKit {
         let resolvedModelName = Self.resolvedModelName(modelName)
         if let whisperKit, loadedModelName == resolvedModelName {
             return whisperKit
+        }
+        if let pipelineTask, pipelineTaskModelName == resolvedModelName {
+            return try await pipelineTask.value
         }
 
         let url = Self.modelURL(named: resolvedModelName)
@@ -420,15 +541,39 @@ actor LocalTranscriptionService {
             throw LocalTranscriptionError.modelMissing(url)
         }
 
-        let loaded = try await WhisperKit(
-            modelFolder: url.path,
-            verbose: false,
-            prewarm: true,
-            load: true,
-            download: false
+        try FileManager.default.createDirectory(
+            at: AppSupportPaths.whisperKitTokenizersDirectoryURL,
+            withIntermediateDirectories: true
         )
-        whisperKit = loaded
-        loadedModelName = resolvedModelName
+        // Reentrancy guard: a second dictation during a slow load waits for this one
+        // instead of starting another full load and compile.
+        let task = Task<WhisperKit, Error> {
+            // Loads its tokenizer only from disk, fetched without sign-in when missing
+            // (`LocalTokenizerWhisperKit`), never WhisperKit's own download with a token.
+            HuggingFaceAccess.prepare()
+            return try await LocalTokenizerWhisperKit(
+                modelFolder: url.path,
+                tokenizerFolder: AppSupportPaths.whisperKitTokenizersDirectoryURL,
+                verbose: false,
+                prewarm: true,
+                load: true,
+                download: false
+            )
+        }
+        pipelineTask = task
+        pipelineTaskModelName = resolvedModelName
+        defer {
+            if pipelineTaskModelName == resolvedModelName {
+                pipelineTask = nil
+                pipelineTaskModelName = nil
+            }
+        }
+        let loaded = try await task.value
+        // Not kept when the model was removed while it loaded (`removeModel`).
+        if Self.isUsableModel(at: url) {
+            whisperKit = loaded
+            loadedModelName = resolvedModelName
+        }
         return loaded
     }
 

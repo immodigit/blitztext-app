@@ -1,65 +1,36 @@
 import SwiftUI
-import BlitztextCore
-
-// MARK: - Workflow Accent Color (eine Quelle für Zeilen, Popover und HUD)
-
-extension WorkflowType {
-    var color: Color {
-        switch self {
-        case .transcription: return .blue
-        case .localTranscription: return .green
-        case .textImprover: return .purple
-        case .dampfAblassen: return .orange
-        case .emojiText: return .cyan
-        }
-    }
-}
 
 struct WorkflowRowView: View {
     let type: WorkflowType
     let enabled: Bool
     var customName: String? = nil
-    /// Nur gesetzt, wenn es etwas zu sagen gibt (z. B. warum die Zeile
-    /// deaktiviert ist). Im Normalfall bleibt die Zeile bewusst ruhig.
     var subtitle: String? = nil
-    /// Markiert, dass dieser Modus Text ins Netz schickt, obwohl der Rest
-    /// lokal läuft. Nur die Abweichung wird gezeigt, nicht der Normalfall.
-    var sendsOnline: Bool = false
-    /// Beschriftung des Kürzels. Nil, wenn der Workflow unbelegt ist —
-    /// dann bleibt der Badge weg statt eine tote Taste zu versprechen.
     var hotkeyLabel: String? = nil
+    /// One line per mode for the main page: the name and its shortcut, the description is
+    /// the tooltip. Seven modes then fit without a list that scrolls inside the page.
+    var compact = false
     let action: () -> Void
 
     @State private var isHovered = false
 
+    private var badgeLabel: String { hotkeyLabel ?? type.hotkeyLabel }
+
     var body: some View {
         Button(action: action) {
             HStack(alignment: .center, spacing: 12) {
-                // Icon in der Workflow-Farbe — gleiche Farbe wie im Status-HUD,
-                // damit der Nutzer Aktion und Overlay sofort zuordnet.
-                ModeIcon(icon: type.icon, tint: type.color, size: 34)
+                ModeIcon(type: type, size: compact ? 26 : 34)
                     .opacity(enabled ? 1 : 0.45)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(customName ?? type.displayName)
-                            .font(.ui(13.5, .semibold))
-                            .foregroundStyle(enabled ? .primary : .tertiary)
-                            .lineLimit(1)
+                    Text(customName ?? type.displayName)
+                        .font(.ui(13.5, .semibold))
+                        .foregroundStyle(enabled ? .primary : .tertiary)
+                        .lineLimit(1)
 
-                        if sendsOnline {
-                            Image(systemName: "icloud")
-                                .font(.ui(10, .semibold))
-                                .foregroundStyle(BlitztextTheme.warning)
-                                .help("Dieser Modus sendet den Text an OpenAI.")
-                                .accessibilityLabel("sendet online")
-                        }
-                    }
-
-                    if let subtitle {
-                        Text(subtitle)
+                    if !compact {
+                        Text(subtitle ?? type.subtitle)
                             .font(.ui(11.5))
-                            .foregroundStyle(enabled ? .secondary : .tertiary)
+                            .foregroundStyle(enabled ? .secondary : .quaternary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
@@ -67,13 +38,14 @@ struct WorkflowRowView: View {
 
                 Spacer(minLength: 6)
 
-                if let hotkeyLabel {
-                    HotkeyBadge(label: hotkeyLabel, enabled: enabled)
+                // An own mode without its own shortcut has none to show.
+                if !badgeLabel.isEmpty {
+                    HotkeyBadge(label: badgeLabel, enabled: enabled)
                         .opacity(enabled ? 1 : 0.4)
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 9)
+            .padding(.vertical, compact ? 5 : 9)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(isHovered && enabled ? Color.primary.opacity(0.05) : Color.clear)
@@ -83,7 +55,7 @@ struct WorkflowRowView: View {
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
-        .help("Startet \(customName ?? type.displayName)")
+        .help(compact ? (subtitle ?? type.subtitle) : L("Startet \(customName ?? type.displayName)"))
         .onHover { hovering in
             withAnimation(.easeOut(duration: 0.12)) {
                 isHovered = hovering
@@ -91,8 +63,6 @@ struct WorkflowRowView: View {
         }
     }
 }
-
-// MARK: - Hotkey Badge
 
 struct HotkeyBadge: View {
     let label: String
@@ -139,9 +109,7 @@ struct HotkeyBadge: View {
                 : Color.black.opacity(0.035)
         }
 
-        return colorScheme == .dark
-            ? Color.white.opacity(0.12)
-            : Color.black.opacity(0.09)
+        return BlitztextTheme.inset
     }
 
     private var keyStrokeColor: Color {

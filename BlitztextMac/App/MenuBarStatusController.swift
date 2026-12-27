@@ -1,14 +1,16 @@
 import AppKit
-import BlitztextCore
 
 enum MenuBarStatus: Equatable {
     case idle
     case recording(WorkflowType)
     case processing(WorkflowType)
-    /// Sprachnachricht/Datei wird transkribiert; Prozent, sofern bekannt (nur lokal).
-    case transcribingFile(percent: Int?)
     case success(WorkflowType?)
-    case error(WorkflowType?)
+    /// Failed; the message says why. The pill shows it, a shortcut dictation has no other window.
+    case error(WorkflowType?, String)
+    /// Not pasted on purpose, e.g. because another field has the focus; the text is on the clipboard.
+    case copied(WorkflowType?)
+    /// A meeting is being recorded; shown while no dictation is active.
+    case meeting
 }
 
 @MainActor
@@ -17,6 +19,13 @@ final class MenuBarStatusController {
     private var animationTimer: Timer?
     private var animationFrame = 0
     private var currentStatus: MenuBarStatus = .idle
+    /// Small dot on the idle icon while a release note is unread.
+    var showsNewBadge = false {
+        didSet {
+            guard oldValue != showsNewBadge else { return }
+            renderCurrentStatus()
+        }
+    }
 
     func attach(to button: NSStatusBarButton) {
         self.button = button
@@ -26,12 +35,6 @@ final class MenuBarStatusController {
     }
 
     func update(to status: MenuBarStatus) {
-        // Reiner Fortschritts-Tick: nur neu zeichnen, Animation nicht neu starten.
-        if case .transcribingFile = currentStatus, case .transcribingFile = status {
-            currentStatus = status
-            renderCurrentStatus()
-            return
-        }
         currentStatus = status
         animationFrame = 0
         configureAnimationIfNeeded()
@@ -44,7 +47,7 @@ final class MenuBarStatusController {
         switch currentStatus {
         case .recording:
             startAnimation(interval: 0.12)
-        case .processing, .transcribingFile:
+        case .processing:
             startAnimation(interval: 0.18)
         default:
             break
@@ -72,46 +75,37 @@ final class MenuBarStatusController {
 
     private func renderCurrentStatus() {
         guard let button else { return }
-        button.image = MenuBarStatusIconRenderer.makeImage(for: currentStatus, frame: animationFrame)
-        button.image?.isTemplate = true
-        button.toolTip = tooltip(for: currentStatus)
-
-        // Prozent neben dem Blitz, damit der Fortschritt auch bei geschlossenem Popover sichtbar ist.
-        if case .transcribingFile(let percent?) = currentStatus {
-            button.attributedTitle = NSAttributedString(
-                string: " \(percent) %",
-                attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)]
-            )
-            button.imagePosition = .imageLeading
-        } else {
-            button.title = ""
-            button.imagePosition = .imageOnly
+        var image = MenuBarStatusIconRenderer.makeImage(for: currentStatus, frame: animationFrame)
+        if showsNewBadge, case .idle = currentStatus {
+            image = MenuBarStatusIconRenderer.withNewDot(image)
         }
+        button.image = image
+        button.image?.isTemplate = true
+        // A running meeting turns the symbol red, so it stands out next to the microphone
+        // indicator that other apps keep on as well.
+        button.contentTintColor = currentStatus == .meeting ? .systemRed : nil
+        button.toolTip = tooltip(for: currentStatus)
     }
 
     private func tooltip(for status: MenuBarStatus) -> String {
         switch status {
         case .idle:
-            return "Blitztext ist bereit"
+            return L("Blitztext ist bereit")
         case .recording(let type):
-            return "\(type.displayName): Aufnahme läuft"
+            return L("\(type.displayName): Aufnahme läuft")
         case .processing(let type):
-            return "\(type.displayName): Verarbeitung läuft"
-        case .transcribingFile(let percent):
-            if let percent {
-                return "Sprachnachricht wird transkribiert (\(percent) %)"
-            }
-            return "Sprachnachricht wird transkribiert"
+            return L("\(type.displayName): Verarbeitung läuft")
         case .success(let type):
             if let type {
                 return "\(type.displayName): Fertig"
             }
-            return "Blitztext: Fertig"
-        case .error(let type):
-            if let type {
-                return "\(type.displayName): Fehler"
-            }
-            return "Blitztext: Fehler"
+            return L("Blitztext: Fertig")
+        case .copied:
+            return L("Blitztext: Text liegt in der Zwischenablage")
+        case .error(let type, let message):
+            return "\(type?.displayName ?? "Blitztext"): \(message)"
+        case .meeting:
+            return L("Meeting: Aufnahme l\u{00E4}uft")
         }
     }
 
@@ -121,7 +115,23 @@ final class MenuBarStatusController {
 }
 
 private enum MenuBarStatusIconRenderer {
+    static func withNewDot(_ base: NSImage) -> NSImage {
+        let size = NSSize(width: 18, height: 18)
+        return NSImage(size: size, flipped: false) { bounds in
+            base.draw(in: bounds)
+            let diameter: CGFloat = 5.5
+            let dot = NSRect(x: bounds.maxX - diameter, y: bounds.maxY - diameter, width: diameter, height: diameter)
+            NSColor.black.setFill()
+            NSBezierPath(ovalIn: dot).fill()
+            return true
+        }
+    }
+
     static func makeImage(for status: MenuBarStatus, frame: Int) -> NSImage {
+        if case .idle = status, let baseImage = baseTemplateImage() {
+            return baseImage
+        }
+
         let size = NSSize(width: 18, height: 18)
         let image = NSImage(size: size, flipped: false) { bounds in
             drawBaseIcon(in: bounds, status: status, frame: frame)
@@ -143,18 +153,14 @@ private enum MenuBarStatusIconRenderer {
                     frame: frame,
                     phase: .processing
                 )
-            case .transcribingFile:
-                drawActivityBadge(
-                    type: .transcription,
-                    systemName: "waveform",
-                    in: bounds,
-                    frame: frame,
-                    phase: .processing
-                )
             case .success:
                 drawBadge(systemName: "checkmark", in: bounds, fillOpacity: 1.0)
+            case .copied:
+                drawBadge(systemName: "doc.on.clipboard", in: bounds, fillOpacity: 1.0)
             case .error:
                 drawBadge(systemName: "exclamationmark", in: bounds, fillOpacity: 1.0)
+            case .meeting:
+                drawBadge(systemName: "record.circle", in: bounds, fillOpacity: 1.0)
             default:
                 break
             }
@@ -172,31 +178,20 @@ private enum MenuBarStatusIconRenderer {
     }
 
     private static func drawBaseIcon(in bounds: CGRect, status: MenuBarStatus, frame: Int) {
-        // Blitz-Glyphe (Template, einfarbig). Normalisierte Punkte (y nach oben).
-        let pts: [(CGFloat, CGFloat)] = [
-            (0.56, 0.95), (0.30, 0.50), (0.48, 0.50),
-            (0.44, 0.05), (0.70, 0.52), (0.52, 0.52),
-        ]
-        let path = NSBezierPath()
-        path.move(to: NSPoint(x: bounds.minX + pts[0].0 * bounds.width,
-                              y: bounds.minY + pts[0].1 * bounds.height))
-        for p in pts.dropFirst() {
-            path.line(to: NSPoint(x: bounds.minX + p.0 * bounds.width,
-                                  y: bounds.minY + p.1 * bounds.height))
-        }
-        path.close()
-        NSColor.black.withAlphaComponent(boltAlpha(for: status, frame: frame)).setFill()
-        path.fill()
-    }
+        let stripeWidths: [CGFloat] = [12, 10, 8, 6]
+        let stripeHeight: CGFloat = 2
+        let stripeSpacing: CGFloat = 1.6
+        let totalHeight = (CGFloat(stripeWidths.count) * stripeHeight) + (CGFloat(stripeWidths.count - 1) * stripeSpacing)
+        let originY = bounds.midY - (totalHeight / 2)
+        let baseAlpha = baseAlphaValues(for: status, frame: frame)
 
-    /// Volldeckend in Ruhe; sanftes Pulsieren während Aufnahme/Verarbeitung.
-    private static func boltAlpha(for status: MenuBarStatus, frame: Int) -> CGFloat {
-        switch status {
-        case .recording, .processing, .transcribingFile:
-            let pulse: [CGFloat] = [1.0, 0.78, 0.55, 0.78]
-            return pulse[frame % pulse.count]
-        default:
-            return 1.0
+        for (index, width) in stripeWidths.enumerated() {
+            let x = bounds.midX - (width / 2)
+            let y = originY + CGFloat(index) * (stripeHeight + stripeSpacing)
+            let rect = CGRect(x: x, y: y, width: width, height: stripeHeight)
+            let path = NSBezierPath(roundedRect: rect, xRadius: 1, yRadius: 1)
+            NSColor.black.withAlphaComponent(baseAlpha[index]).setFill()
+            path.fill()
         }
     }
 
@@ -222,9 +217,9 @@ private enum MenuBarStatusIconRenderer {
         case .recording:
             let values: [CGFloat]
             switch type {
-            case .transcription, .localTranscription:
+            case .tapTalk, .localTapTalk:
                 values = [0.74, 1.0, 0.82, 0.92]
-            case .textImprover:
+            case .textImprover, .custom:
                 values = [0.66, 0.84, 1.0, 0.8]
             case .dampfAblassen:
                 values = [1.0, 0.76, 0.94, 0.68]
@@ -236,9 +231,9 @@ private enum MenuBarStatusIconRenderer {
         case .processing:
             let values: [CGFloat]
             switch type {
-            case .transcription, .localTranscription:
+            case .tapTalk, .localTapTalk:
                 values = [0.58, 0.72, 0.9, 0.72]
-            case .textImprover:
+            case .textImprover, .custom:
                 values = [0.48, 0.68, 0.92, 0.84]
             case .dampfAblassen:
                 values = [0.84, 0.62, 0.9, 0.56]
@@ -308,19 +303,116 @@ private enum MenuBarStatusIconRenderer {
         dotPath.fill()
     }
 
+    private static func baseAlphaValues(for status: MenuBarStatus, frame: Int) -> [CGFloat] {
+        switch status {
+        case .idle, .meeting:
+            return [1.0, 0.82, 0.64, 0.46]
+        case .recording(let type):
+            return recordingAlphaValues(for: type, frame: frame)
+        case .processing(let type):
+            return processingAlphaValues(for: type, frame: frame)
+        case .success, .copied:
+            return [1.0, 0.9, 0.78, 0.62]
+        case .error:
+            return [1.0, 0.7, 0.52, 0.36]
+        }
+    }
+
+    private static func recordingAlphaValues(for type: WorkflowType, frame: Int) -> [CGFloat] {
+        switch type {
+        case .tapTalk, .localTapTalk:
+            let patterns: [[CGFloat]] = [
+                [1.0, 0.42, 0.28, 0.18],
+                [0.82, 1.0, 0.4, 0.24],
+                [0.58, 0.86, 1.0, 0.36],
+                [0.4, 0.62, 0.88, 1.0],
+            ]
+            return patterns[frame % patterns.count]
+        case .textImprover, .custom:
+            let patterns: [[CGFloat]] = [
+                [1.0, 0.88, 0.52, 0.3],
+                [0.86, 1.0, 0.84, 0.44],
+                [0.64, 0.9, 1.0, 0.68],
+                [0.48, 0.68, 0.9, 1.0],
+            ]
+            return patterns[frame % patterns.count]
+        case .dampfAblassen:
+            let patterns: [[CGFloat]] = [
+                [1.0, 0.44, 0.78, 1.0],
+                [0.86, 0.34, 0.96, 0.9],
+                [0.72, 0.3, 1.0, 0.78],
+                [0.94, 0.4, 0.74, 1.0],
+            ]
+            return patterns[frame % patterns.count]
+        case .emojiText:
+            let patterns: [[CGFloat]] = [
+                [1.0, 0.7, 0.46, 0.28],
+                [0.78, 1.0, 0.72, 0.42],
+                [0.52, 0.82, 1.0, 0.66],
+                [0.36, 0.58, 0.84, 1.0],
+            ]
+            return patterns[frame % patterns.count]
+        }
+    }
+
+    private static func processingAlphaValues(for type: WorkflowType, frame: Int) -> [CGFloat] {
+        switch type {
+        case .tapTalk, .localTapTalk:
+            let patterns: [[CGFloat]] = [
+                [1.0, 0.84, 0.68, 0.52],
+                [0.92, 0.8, 0.64, 0.5],
+                [0.84, 0.74, 0.6, 0.48],
+                [0.92, 0.8, 0.64, 0.5],
+            ]
+            return patterns[frame % patterns.count]
+        case .textImprover, .custom:
+            let patterns: [[CGFloat]] = [
+                [1.0, 0.76, 0.52, 0.34],
+                [0.86, 1.0, 0.74, 0.48],
+                [0.7, 0.88, 1.0, 0.72],
+                [0.56, 0.74, 0.9, 1.0],
+            ]
+            return patterns[frame % patterns.count]
+        case .dampfAblassen:
+            let patterns: [[CGFloat]] = [
+                [0.9, 0.5, 0.72, 1.0],
+                [0.78, 0.44, 0.9, 1.0],
+                [0.66, 0.38, 1.0, 0.88],
+                [0.84, 0.48, 0.78, 1.0],
+            ]
+            return patterns[frame % patterns.count]
+        case .emojiText:
+            let patterns: [[CGFloat]] = [
+                [1.0, 0.8, 0.58, 0.4],
+                [0.88, 1.0, 0.78, 0.54],
+                [0.74, 0.9, 1.0, 0.7],
+                [0.6, 0.76, 0.92, 1.0],
+            ]
+            return patterns[frame % patterns.count]
+        }
+    }
+
     private static func badgeSymbol(for type: WorkflowType) -> String {
         switch type {
-        case .transcription:
+        case .tapTalk:
             return "mic.fill"
-        case .localTranscription:
-            return "lock.shield.fill"
+        case .localTapTalk:
+            return "lock.fill"
         case .textImprover:
             return "text.alignleft"
         case .dampfAblassen:
             return "flame.fill"
         case .emojiText:
             return "face.smiling"
+        case .custom:
+            return type.icon
         }
     }
 
+    private static func baseTemplateImage() -> NSImage? {
+        guard let image = NSImage(named: "menubar_icon") else { return nil }
+        image.isTemplate = true
+        image.size = NSSize(width: 18, height: 18)
+        return image
+    }
 }

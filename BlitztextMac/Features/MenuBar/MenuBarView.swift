@@ -1,15 +1,9 @@
 import SwiftUI
-import BlitztextCore
 
 struct MenuBarView: View {
     @Bindable var appState: AppState
 
-    static let width: CGFloat = 380
-
-    /// Damit die Versionszeile beim Überfahren erkennbar wird — sonst sieht
-    /// niemand, dass sie anklickbar ist.
-    @State private var isVersionHovered = false
-    @State private var copiedLast = false
+    static let width: CGFloat = 420
 
     var body: some View {
         VStack(spacing: 0) {
@@ -17,38 +11,63 @@ struct MenuBarView: View {
             case .main:
                 mainPage
             case .onboarding:
-                onboardingPage
-            case .settings:
-                settingsPage
+                SetupAssistantView(appState: appState)
             case .workflow:
                 workflowPage
-            case .fileTranscription:
-                fileTranscriptionPage
-            case .improverTextBox:
-                improverTextBoxPage
             case .history:
                 historyPage
+            case .audioFile:
+                AudioFileView(appState: appState)
+            case .meeting:
+                MeetingView(appState: appState)
+            case .whatsNew:
+                WhatsNewView(appState: appState)
+            case .moreModes:
+                moreModesPage
             }
         }
         .frame(width: Self.width)
-        .background(BlitztextTheme.page)
+        .background {
+            BlitztextSurface.windowBackground
+        }
         .tint(BlitztextTheme.accent)
         .animation(.easeInOut(duration: 0.2), value: appState.page)
     }
 
     // MARK: - Main Page
 
-    /// Aufbau von oben nach unten: Marke, Hinweise nur wenn nötig, die eine
-    /// Kern-Geste (Diktat), die Modi als ruhige Liste, das letzte Ergebnis.
-    /// Technik (Modell, Schlüssel, Kürzel) wohnt in den Einstellungen.
+    @State private var copiedLast = false
+
+    @State private var headerHeight: CGFloat = 0
+    @State private var footerHeight: CGFloat = 0
+
+    /// Room for the middle of the main page. The popover never grows past the screen:
+    /// taller, macOS cut off its top with the header and the settings, and nothing could
+    /// scroll there (several "Aufnahme ohne Text" plus many modes on a laptop screen).
+    /// The limit is the room below the menu bar icon on the screen the popover opens on.
+    private var mainContentMaxHeight: CGFloat {
+        max(160, appState.popoverHeightLimit - headerHeight - footerHeight)
+    }
+
     private var mainPage: some View {
         VStack(spacing: 0) {
             miniHeader
                 .padding(.horizontal, 16)
                 .padding(.top, 14)
                 .padding(.bottom, 12)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
 
-            VStack(alignment: .leading, spacing: 14) {
+            FittingScrollView(maxHeight: mainContentMaxHeight) {
+                mainContent
+            }
+
+            footerBar
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footerHeight = $0 }
+        }
+    }
+
+    private var mainContent: some View {
+            VStack(alignment: .leading, spacing: 16) {
                 if !appState.isConfigured {
                     setupHero
                 }
@@ -56,60 +75,192 @@ struct MenuBarView: View {
                 if BlitztextInstallLocationService.shouldOfferMoveToApplications {
                     NoticeRow(
                         icon: "externaldrive.badge.plus",
-                        title: "Nach /Applications verschieben",
-                        detail: "So startet Blitztext zuverl\u{00E4}ssig mit dem Mac und bekommt saubere Updates.",
-                        tint: BlitztextTheme.warning,
-                        actionTitle: "Pr\u{00FC}fen",
-                        action: { appState.page = .settings }
+                        title: L("Nach /Applications verschieben"),
+                        detail: L("So startet Blitztext zuverl\u{00E4}ssig mit dem Mac und bekommt Updates."),
+                        actionTitle: L("Pr\u{00FC}fen"),
+                        action: { appState.openSettings(.general) }
                     )
                 }
 
                 if !appState.accessibilityPermissionGranted {
                     NoticeRow(
                         icon: "hand.raised.fill",
-                        title: "Einf\u{00FC}gen braucht Bedienungshilfen",
-                        detail: "Nach Updates kann macOS die Freigabe neu verlangen.",
-                        actionTitle: "\u{00D6}ffnen",
+                        title: AccessibilityGrantTexts.menuTitle(appState.accessibilityStatus),
+                        detail: AccessibilityGrantTexts.menuDetail(appState.accessibilityStatus),
+                        actionTitle: L("\u{00D6}ffnen"),
                         action: { appState.requestAccessibilityPermission() }
+                    )
+                } else if appState.accessibilityStatus.showsPartial {
+                    // 27.3 or later, granted for chosen apps only. One click hides it if
+                    // pasting works after all.
+                    NoticeRow(
+                        icon: "hand.raised.fill",
+                        title: AccessibilityGrantTexts.menuTitle(appState.accessibilityStatus),
+                        detail: AccessibilityGrantTexts.menuDetail(appState.accessibilityStatus),
+                        actionTitle: L("\u{00D6}ffnen"),
+                        action: { appState.requestAccessibilityPermission() },
+                        secondaryTitle: AccessibilityGrantTexts.dismissPartialShort,
+                        secondaryAction: { appState.dismissPartialGrant() }
                     )
                 }
 
-                if appState.isConfigured {
-                    dictationCard
+                if appState.microphoneDenied {
+                    NoticeRow(
+                        icon: "mic.slash.fill",
+                        title: L("Aufnehmen braucht das Mikrofon"),
+                        detail: L("Blitztext ist in den Systemeinstellungen f\u{00FC}r das Mikrofon nicht erlaubt."),
+                        tint: BlitztextTheme.danger,
+                        actionTitle: L("\u{00D6}ffnen"),
+                        action: {
+                            MicrophonePermission.openSystemSettings()
+                            // Back from System Settings, the notice follows the new state.
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { appState.refreshAccessibilityPermission() }
+                        }
+                    )
                 }
 
-                VStack(alignment: .leading, spacing: 8) {
-                    SectionHeader(title: "Modi")
+                if appState.appSettings.showsWhisperSmallNotice {
+                    whisperSmallNotice
+                }
+
+                if appState.offersTranscriptInstead, let last = appState.lastInsertion {
+                    NoticeRow(
+                        icon: "arrow.uturn.backward",
+                        title: L("Wortgenau statt \(appState.displayName(for: last.mode))"),
+                        detail: L("Ersetzt den eben eingef\u{00FC}gten Text durch dein w\u{00F6}rtliches Diktat."),
+                        actionTitle: L("Ersetzen"),
+                        action: { appState.insertTranscriptInstead() }
+                    )
+                }
+
+                ForEach(appState.unfinishedRecordings) { item in
+                    NoticeRow(
+                        icon: "waveform.badge.exclamationmark",
+                        title: L("Aufnahme ohne Text"),
+                        detail: UnfinishedRecordings.label(for: item) + " " + L("Bleibt 24 Stunden gesichert."),
+                        actionTitle: L("Transkribieren"),
+                        action: { appState.transcribeUnfinished(item) },
+                        secondaryTitle: L("L\u{00F6}schen"),
+                        secondaryAction: { appState.deleteUnfinished(item) }
+                    )
+                }
+
+                if let notice = appState.lastInsertionNotice {
+                    NoticeRow(
+                        icon: "doc.on.clipboard",
+                        title: notice,
+                        actionTitle: "OK",
+                        action: { appState.lastInsertionNotice = nil }
+                    )
+                }
+
+                switch appState.microphoneIssue {
+                case .noInput:
+                    NoticeRow(
+                        icon: "mic.slash",
+                        title: L("Kein Mikrofon gefunden"),
+                        detail: L("Bei zugeklapptem MacBook ein Headset oder externes Mikrofon anschlie\u{00DF}en."),
+                        tint: BlitztextTheme.danger,
+                        actionTitle: L("Ton"),
+                        action: { MicrophoneCheck.openSoundSettings() }
+                    )
+                case .quiet(let percent):
+                    NoticeRow(
+                        icon: "speaker.wave.1",
+                        title: L("Mikrofon sehr leise eingestellt (\(percent) %)"),
+                        detail: L("Dann gehen W\u{00F6}rter verloren. \u{201E}Lauter stellen\u{201C} setzt den Eingang auf \(Int(MicrophoneCheck.raisedVolume * 100)) %."),
+                        actionTitle: L("Lauter stellen"),
+                        action: { appState.raiseMicrophoneVolume() },
+                        secondaryTitle: L("Ton"),
+                        secondaryAction: { MicrophoneCheck.openSoundSettings() }
+                    )
+                case nil:
+                    EmptyView()
+                }
+
+                // One shape for everything: a title and a card. The modes come last, their
+                // number varies.
+                section(L("Diktieren")) { dictationCard }
+
+                if let entry = appState.history.entries.first {
+                    section(L("Letzter Text")) { lastMessage(entry) }
+                }
+
+                section("Meeting") { meetingCard }
+
+                section(L("Modi")) {
                     modeList
-                        .card()
-                }
-
-                if appState.appSettings.historyLimit > 0, let entry = appState.transcriptHistory.first {
-                    lastMessage(entry)
+                        .glassPanel()
                 }
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 16)
+    }
 
-            appFooter
+    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionHeader(title: title)
+            content()
+        }
+    }
+
+    /// The most used modes and a row to the others: the window keeps its height however
+    /// many own modes there are (`ModeUsage.split`).
+    private var modeList: some View {
+        let modes = appState.mainPageModes
+        return VStack(spacing: 0) {
+            modeRows(modes.main)
+            if !modes.more.isEmpty {
+                modeDivider
+                MoreModesRow(count: modes.more.count) {
+                    appState.page = .moreModes
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var modeDivider: some View {
+        Divider().opacity(0.5).padding(.leading, 54).padding(.trailing, 12)
+    }
+
+    private func modeRows(_ modes: [WorkflowType]) -> some View {
+        ForEach(Array(modes.enumerated()), id: \.element) { index, type in
+            if index > 0 {
+                modeDivider
+            }
+            WorkflowRowView(
+                type: type,
+                enabled: appState.isWorkflowAvailable(type),
+                customName: appState.displayName(for: type),
+                subtitle: appState.workflowSubtitle(for: type),
+                hotkeyLabel: appState.hotkeyLabel(for: type),
+                compact: true
+            ) {
+                appState.startWorkflow(type)
+            }
         }
     }
 
     private var miniHeader: some View {
-        HStack(alignment: .center, spacing: 9) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: 26, height: 26)
-                .accessibilityHidden(true)
-
-            Text("Blitztext")
-                .font(.ui(15, .bold))
+        HStack(alignment: .center, spacing: 8) {
+            BrandRow()
 
             Spacer(minLength: 0)
 
             Button {
-                appState.page = .settings
+                appState.meetingEntry = .archive
+                appState.page = .meeting
+            } label: {
+                Label("Meetings", systemImage: "list.bullet")
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .buttonStyle(.glassAction)
+            .help("Fr\u{00FC}here Meetings mit Transkript und Zusammenfassung")
+
+            Button {
+                appState.openSettings()
             } label: {
                 Image(systemName: "gearshape")
                     .font(.ui(13))
@@ -126,56 +277,148 @@ struct MenuBarView: View {
         }
     }
 
+    /// Once after the update that removed Whisper Small, for people who dictated with it.
+    private var whisperSmallNotice: some View {
+        let base = L("Whisper Small gibt es nicht mehr. Blitztext erkennt jetzt mit Parakeet Ultra, genauer und schneller.")
+        let missing = !appState.selectedLocalModelIsInstalled && !appState.isDownloadingLocalModel
+        let detail: String
+        if let progress = appState.localModelDownloadProgress {
+            detail = base.appendingSentence(L("Parakeet Ultra wird geladen (\(Int(progress * 100)) %)."))
+        } else if missing {
+            detail = base.appendingSentence(L("Parakeet Ultra ist noch nicht geladen."))
+        } else {
+            detail = base
+        }
+        return NoticeRow(
+            icon: "waveform",
+            title: L("Parakeet Ultra statt Whisper Small"),
+            detail: detail,
+            actionTitle: missing ? L("Laden") : "OK",
+            action: {
+                if missing {
+                    appState.installSelectedLocalModel()
+                } else {
+                    appState.dismissWhisperSmallNotice()
+                }
+            },
+            secondaryTitle: missing ? L("Sp\u{00E4}ter") : nil,
+            secondaryAction: missing ? { appState.dismissWhisperSmallNotice() } : nil
+        )
+    }
+
     private var setupHero: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Einrichtung n\u{00F6}tig")
-                .font(.ui(16, .bold))
-            Text("Lade ein lokales Sprachmodell oder hinterlege deinen OpenAI API Key. Danach sprechen und einf\u{00FC}gen.")
-                .font(.ui(12))
+                .font(.ui(17, .bold))
+            Text("Der Assistent f\u{00FC}hrt durch Mikrofon, Einf\u{00FC}gen und Spracherkennung. Blitztext transkribiert direkt auf diesem Mac.")
+                .font(.ui(12.5))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Button {
-                appState.page = .settings
+                appState.openSetupAssistant()
             } label: {
-                Label("Einrichten", systemImage: "checklist")
+                Label("Einrichtung starten", systemImage: "checklist")
             }
             .buttonStyle(.filledAction)
             .padding(.top, 2)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
+        .glassPanel()
     }
 
-    // MARK: Diktat
+    /// The speech bubble of the iOS app, the shortcut to use, the model and where the
+    /// text is processed.
+    /// A meeting starts from the main page, as a dictation does, and the first choice is where
+    /// it takes place: in the room (microphone) or online (microphone and the Mac's sound).
+    /// While one is recorded or evaluated, the card says so and leads there.
+    private var meetingCard: some View {
+        let meeting = appState.meeting
+        let isBusy = meeting.isRecording || meeting.isProcessing
+        return VStack(alignment: .leading, spacing: 10) {
+            if isBusy {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(meeting.isRecording ? "Meeting wird aufgenommen" : "Meeting wird ausgewertet")
+                            .font(.ui(13, .semibold))
+                        Text("L\u{00E4}uft weiter, auch wenn das Men\u{00FC} zu ist.")
+                            .font(.ui(11.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    Button("\u{00D6}ffnen") {
+                        appState.meetingEntry = .start
+                        appState.page = .meeting
+                    }
+                    .buttonStyle(.filledAction)
+                    .fixedSize()
+                }
+            } else {
+                Text("Transkript mit Personen und Zusammenfassung.")
+                    .font(.ui(11.5))
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Button {
+                        prepareMeeting(online: false)
+                    } label: {
+                        Label(MeetingController.canRecordSystemAudio ? "Im Raum" : "Aufnehmen", systemImage: "person.3.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.filledAction)
+                    .help("Ein Gespr\u{00E4}ch vor Ort: Blitztext nimmt das Mikrofon auf.")
 
-    /// Der Diktat-Workflow, den das Hauptkürzel gerade auslöst.
-    private var dictationType: WorkflowType { .transcription }
+                    if MeetingController.canRecordSystemAudio {
+                        Button {
+                            prepareMeeting(online: true)
+                        } label: {
+                            Label("Online", systemImage: "video.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.filledAction)
+                        .help("Ein Call: Blitztext nimmt dein Mikrofon und den Ton des Macs auf.")
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassPanel()
+    }
 
-    /// Die Kern-Geste in einem Satz, dazu wo transkribiert wird.
+    /// Opens "Neues Meeting" for a meeting in the room or online; nothing is recorded yet.
+    private func prepareMeeting(online: Bool) {
+        UserDefaults.standard.set(online, forKey: "BlitztextMeetingSystemAudio")
+        appState.meetingEntry = .start
+        appState.page = .meeting
+    }
+
     private var dictationCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let modelOptions = LocalTranscriptionService.modelOptions(selected: appState.selectedLocalModelName)
+        let selectedModelInstalled = appState.selectedLocalModelIsInstalled
+
+        return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 14) {
                 Button {
-                    appState.startWorkflow(dictationType)
+                    appState.startWorkflow(.tapTalk)
                 } label: {
                     Image(systemName: "mic.fill")
                         .font(.ui(20, .semibold))
                         .foregroundStyle(BlitztextTheme.onAccent)
                         .frame(width: 52, height: 52)
-                        .background(SpeechBubbleShape().fill(BlitztextTheme.accent))
+                        .background(SpeechBubbleShape().fill(WorkflowType.tapTalk.tint))
+                        .padding(.bottom, 6)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .disabled(!appState.isWorkflowAvailable(dictationType))
-                .help("Diktat jetzt starten")
+                .disabled(!appState.isWorkflowAvailable(.tapTalk))
+                .help("Blitztext jetzt starten")
                 .accessibilityLabel("Aufnahme starten")
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(dictationTitle)
                         .font(.ui(14, .semibold))
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("Der Text landet direkt am Cursor.")
+                    Text(modePanelSubtitle(selectedModelInstalled: selectedModelInstalled))
                         .font(.ui(11.5))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -184,491 +427,171 @@ struct MenuBarView: View {
                 Spacer(minLength: 0)
             }
 
-            HStack(spacing: 8) {
-                Text("Lokal auf diesem Mac")
-                    .font(.ui(12))
-                    .foregroundStyle(.secondary)
-
-                Spacer(minLength: 4)
-
-                Toggle("", isOn: Binding(
-                    get: { appState.appSettings.secureLocalModeEnabled },
-                    set: { newValue in
-                        if newValue {
-                            appState.enableSecureLocalMode()
-                        } else {
-                            appState.appSettings.secureLocalModeEnabled = false
-                        }
-                    }
-                ))
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .disabled(appState.isDownloadingLocalModel)
-            }
+            SpeechModelMenu(
+                options: modelOptions,
+                selected: appState.selectedLocalModelName,
+                disabled: appState.isDownloadingLocalModel
+            ) { appState.appSettings.selectedLocalTranscriptionModelName = $0 }
 
             if let progress = appState.localModelDownloadProgress {
                 VStack(alignment: .leading, spacing: 4) {
                     ProgressView(value: progress)
-                    Text(appState.localModelDownloadStatusText ?? "Modell wird geladen \u{2026}")
+                        .tint(BlitztextTheme.accent)
+                    Text(appState.localModelDownloadStatusText ?? L("Modell wird geladen ..."))
                         .font(.ui(11))
                         .foregroundStyle(.secondary)
                 }
+            } else if !selectedModelInstalled {
+                Button {
+                    appState.installSelectedLocalModel()
+                } label: {
+                    Label(appState.localModelDownloadButtonTitle, systemImage: "arrow.down")
+                }
+                .buttonStyle(.filledAction)
             }
 
             if let errorText = appState.localModelDownloadErrorText {
                 NoticeRow(icon: "xmark.circle.fill", title: errorText, tint: BlitztextTheme.danger)
             }
 
-            Button {
-                appState.page = .settings
-            } label: {
-                HStack(alignment: .top, spacing: 6) {
-                    Image(systemName: statusIcon)
-                        .font(.ui(10.5, .semibold))
-                        .foregroundStyle(statusTint)
-                        .padding(.top, 1.5)
-                    Text(statusText)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .font(.ui(11.5))
-                .contentShape(Rectangle())
+            HStack(spacing: 6) {
+                Image(systemName: statusIsLocal ? "lock.fill" : "arrow.up.forward.circle.fill")
+                    .font(.ui(10.5, .semibold))
+                    .foregroundStyle(statusIsLocal ? BlitztextTheme.ready : BlitztextTheme.accent)
+                Text(aiStatusText)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .buttonStyle(.plain)
-            .help("Modell und Zugang in den Einstellungen verwalten")
+            .font(.ui(11.5))
         }
         .padding(16)
-        .card()
+        .glassPanel()
     }
 
     private var dictationTitle: String {
-        guard let hotkey = appState.hotkeyLabel(for: dictationType) else {
-            return "Mikrofon antippen und sprechen"
-        }
+        let hotkey = appState.hotkeyLabel(for: .tapTalk)
         switch appState.appSettings.hotkeyMode {
-        case .hold: return "\(hotkey) halten und sprechen"
-        case .toggle: return "\(hotkey) dr\u{00FC}cken und sprechen"
+        case .hold: return L("\(hotkey) halten und sprechen")
+        default: return L("\(hotkey) dr\u{00FC}cken und sprechen")
         }
     }
 
-    private var statusNeedsAttention: Bool {
-        appState.appSettings.secureLocalModeEnabled
-            && !appState.selectedLocalModelIsInstalled
-            && !appState.isDownloadingLocalModel
+    private var statusIsLocal: Bool {
+        TextRewriter.runsLocally(engine: appState.appSettings.rewriteEngine) || !appState.isAIProviderReady
     }
 
-    private var statusIcon: String {
-        if statusNeedsAttention { return "exclamationmark.triangle.fill" }
-        return appState.appSettings.secureLocalModeEnabled ? "lock.fill" : "network"
-    }
-
-    private var statusTint: Color {
-        if statusNeedsAttention { return BlitztextTheme.warning }
-        return appState.appSettings.secureLocalModeEnabled ? BlitztextTheme.ready : BlitztextTheme.accent
-    }
-
-    /// Ehrlicher Geltungsbereich: was bleibt auf dem Mac, was geht raus?
-    private var statusText: String {
-        guard appState.appSettings.secureLocalModeEnabled else {
-            return "Sprache und Modi laufen online \u{00FC}ber OpenAI."
+    /// Where the speech and the AI modes run right now.
+    private var aiStatusText: String {
+        let engine = appState.appSettings.rewriteEngine
+        if TextRewriter.runsLocally(engine: engine) {
+            return L("Sprache und KI-Modi bleiben auf diesem Mac.")
         }
+        if appState.isAIProviderReady, let provider = appState.aiProvider?.provider {
+            return L("Sprache bleibt auf diesem Mac, KI-Modi \u{00FC}ber \(provider.displayName).")
+        }
+        return L("Sprache bleibt auf diesem Mac. KI-Modi brauchen Apple Intelligence oder einen API-Key.")
+    }
+
+    private func modePanelSubtitle(selectedModelInstalled: Bool) -> String {
         if appState.isDownloadingLocalModel {
-            return appState.localModelDownloadStatusText ?? "Modell wird geladen \u{2026}"
+            return appState.localModelDownloadStatusText ?? L("Lokales Modell wird geladen.")
         }
-        if !appState.selectedLocalModelIsInstalled {
-            return "\(appState.selectedLocalModelDisplayName) fehlt noch. In den Einstellungen laden."
+        if selectedModelInstalled {
+            return L("Der Text landet direkt am Cursor.")
         }
-        if appState.improverRewriteIsLocal {
-            return "\(appState.selectedLocalModelDisplayName). Sprache und Modi bleiben auf diesem Mac."
-        }
-        if appState.improverBoxAvailable {
-            return "\(appState.selectedLocalModelDisplayName). Sprache bleibt auf diesem Mac, Modi senden an OpenAI."
-        }
-        return "\(appState.selectedLocalModelDisplayName). Sprache bleibt auf diesem Mac."
+        return L("\(appState.selectedLocalModelDisplayName) ist noch nicht installiert.")
     }
 
-    // MARK: Modi
-
-    /// Der Diktat-Workflow steht schon groß oben; die Liste zeigt die Umformer.
-    private var listedModes: [WorkflowType] {
-        WorkflowType.mainMenuCases.filter { $0 != dictationType }
-    }
-
-    private var modeList: some View {
-        let modes = listedModes
-        return VStack(spacing: 0) {
-            ForEach(Array(modes.enumerated()), id: \.element) { index, type in
-                if index > 0 {
-                    Divider().opacity(0.5).padding(.leading, 62).padding(.trailing, 12)
-                }
-                let enabled = isImprover(type)
-                    ? appState.improverBoxAvailable
-                    : appState.isWorkflowAvailable(type)
-                WorkflowRowView(
-                    type: type,
-                    enabled: enabled,
-                    customName: appState.displayName(for: type),
-                    // Untertitel nur, wenn es ein Problem zu erklären gibt —
-                    // im Normalzustand bleiben die Zeilen ruhig.
-                    subtitle: enabled ? nil : appState.workflowSubtitle(for: type),
-                    sendsOnline: enabled && rowSendsOnline(type),
-                    hotkeyLabel: appState.hotkeyLabel(for: type)
-                ) {
-                    if isImprover(type) {
-                        appState.openImproverBox(type: type)
-                    } else {
-                        appState.startWorkflow(type)
-                    }
-                }
-            }
-        }
-        .padding(.vertical, 4)
-    }
-
-    private func isImprover(_ type: WorkflowType) -> Bool {
-        type == .textImprover || type == .dampfAblassen || type == .emojiText
-    }
-
-    /// Nur Abweichungen markieren: Im lokalen Modus fällt auf, wenn ein Modus
-    /// doch ins Netz geht. Im Online-Modus gilt das ohnehin für alles.
-    private func rowSendsOnline(_ type: WorkflowType) -> Bool {
-        guard appState.appSettings.secureLocalModeEnabled else { return false }
-        switch type {
-        case .textImprover, .dampfAblassen, .emojiText:
-            return !appState.improverRewriteIsLocal
-        case .transcription, .localTranscription:
-            return false
-        }
-    }
-
-    // MARK: Letztes Ergebnis
-
-    /// Das letzte Ergebnis als gesendete Nachricht. Ein Klick kopiert es,
-    /// eine Sprachnachricht öffnet ihr Ergebnisfenster.
+    /// The last result as a sent message, like on iOS. A click copies it.
+    /// The last text as a card like the others; a click copies it.
     private func lastMessage(_ entry: TranscriptHistoryEntry) -> some View {
-        let isVoiceMessage = entry.tapAction == .openVoiceMessage
-        return VStack(alignment: .trailing, spacing: 5) {
-            Button {
-                switch entry.tapAction {
-                case .openVoiceMessage:
-                    appState.openVoiceMessageFromHistory(entry)
-                case .copyText:
-                    appState.copyHistoryEntry(entry)
-                    withAnimation(.easeOut(duration: 0.15)) { copiedLast = true }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
-                        withAnimation(.easeOut(duration: 0.15)) { copiedLast = false }
-                    }
-                }
-            } label: {
-                Text(entry.text)
-                    .font(.ui(12.5))
-                    .foregroundStyle(.primary)
-                    .lineLimit(3)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(
-                        UnevenRoundedRectangle(
-                            topLeadingRadius: 16, bottomLeadingRadius: 16,
-                            bottomTrailingRadius: 4, topTrailingRadius: 16,
-                            style: .continuous
-                        )
-                        .fill(BlitztextTheme.accent.opacity(0.12))
-                    )
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(entry.text, forType: .string)
+            withAnimation(.easeOut(duration: 0.15)) { copiedLast = true }
+            Task {
+                try? await Task.sleep(for: .seconds(1.6))
+                withAnimation(.easeOut(duration: 0.15)) { copiedLast = false }
             }
-            .buttonStyle(.plain)
-            .help(isVoiceMessage ? "Sprachnachricht \u{00F6}ffnen" : "Kopieren")
-            .accessibilityLabel("Letzter Text: \(entry.text)")
-
-            Group {
-                if copiedLast {
-                    Label("Kopiert", systemImage: "checkmark")
-                        .foregroundStyle(BlitztextTheme.ready)
-                } else {
-                    Label(
-                        "\(isVoiceMessage ? "Sprachnachricht" : appState.displayName(for: entry.type)), \(Self.relativeTime(entry.date))",
-                        systemImage: isVoiceMessage ? "waveform" : "doc.on.doc"
-                    )
-                    .foregroundStyle(.secondary)
+        } label: {
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(entry.text)
+                        .font(.ui(12.5))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(copiedLast ? "Kopiert" : "\(appState.displayName(for: entry.workflow)), \(Self.relativeTime(entry.createdAt))")
+                        .font(.ui(11))
+                        .foregroundStyle(copiedLast ? BlitztextTheme.ready : Color.secondary)
                 }
+                Spacer(minLength: 4)
+                Image(systemName: copiedLast ? "checkmark" : "doc.on.doc")
+                    .font(.ui(12))
+                    .foregroundStyle(copiedLast ? BlitztextTheme.ready : Color.secondary)
+                    .accessibilityHidden(true)
             }
-            .font(.ui(11))
-            .padding(.trailing, 6)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.leading, 40)
+        .buttonStyle(.plain)
+        .glassPanel()
+        .help("Kopieren")
+        .accessibilityLabel("Letzter Text: \(entry.text)")
     }
 
-    private static let relativeFormatter: RelativeDateTimeFormatter = {
+    /// In the UI language, so it changes with the language picker.
+    private static var relativeFormatter: RelativeDateTimeFormatter {
         let formatter = RelativeDateTimeFormatter()
-        formatter.locale = Locale(identifier: "de_DE")
+        formatter.locale = UIText.locale
         formatter.unitsStyle = .full
         return formatter
-    }()
-
-    static func relativeTime(_ date: Date) -> String {
-        if Date().timeIntervalSince(date) < 60 { return "gerade eben" }
-        return relativeFormatter.localizedString(for: date, relativeTo: Date())
     }
 
-    // MARK: - History Page
-
-    private var historyPage: some View {
-        VStack(spacing: 0) {
-            PageHeader(title: "Verlauf", onBack: { appState.page = .main }) {
-                if !appState.transcriptHistory.isEmpty {
-                    Button("Leeren") {
-                        appState.clearHistory()
-                        appState.page = .main
-                    }
-                    .font(.ui(12))
-                    .foregroundStyle(.secondary)
-                    .buttonStyle(SubtleButtonStyle())
-                }
-            }
-
-            ScrollView {
-                HistorySection(appState: appState)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 16)
-            }
-            .frame(maxHeight: 460)
-            .fixedSize(horizontal: false, vertical: true)
-        }
+    private static func relativeTime(_ date: Date) -> String {
+        relativeFormatter.localizedString(for: date, relativeTo: Date())
     }
 
-    // MARK: - File Transcription Page
+    private var footerBar: some View {
+        HStack(spacing: 8) {
+            Text(versionText)
+                .font(.ui(11))
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
 
-    private var fileTranscriptionPage: some View {
-        VStack(spacing: 0) {
-            PageHeader(
-                title: "Sprachnachricht",
-                icon: "waveform",
-                iconTint: BlitztextTheme.accent,
-                onBack: { appState.resetFileTranscription() }
-            )
+            Spacer()
 
-            FileTranscriptionContentView(appState: appState)
-
-            Spacer(minLength: 0)
-
-            appFooter
-        }
-    }
-
-    private var improverTextBoxPage: some View {
-        VStack(spacing: 0) {
-            PageHeader(
-                title: appState.displayName(for: appState.improverType),
-                icon: appState.improverType.icon,
-                iconTint: appState.improverType.color,
-                onBack: { appState.resetImproverBox() }
-            )
-
-            ImproverTextBoxContent(appState: appState)
-
-            Spacer(minLength: 0)
-
-            appFooter
-        }
-    }
-
-    // MARK: - Onboarding
-
-    private var onboardingPage: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("Willkommen bei Blitztext")
-                    .font(.ui(14, .semibold))
-
-                Spacer()
-
-                Button("Sp\u{00E4}ter") {
-                    appState.page = .main
-                }
-                .font(.ui(12))
-                .foregroundStyle(.secondary)
-                .buttonStyle(SubtleButtonStyle())
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 10)
-
-            VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Einmal einrichten, dann direkt loslegen.")
-                        .font(.ui(14, .semibold))
-                    Text("Lokales Sprachmodell laden oder eigenen OpenAI API Key eintragen. Danach sprechen und einf\u{00FC}gen.")
-                        .font(.ui(12))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                if BlitztextInstallLocationService.shouldOfferMoveToApplications {
-                    NoticeRow(
-                        icon: "arrow.down.app",
-                        title: "Lege Blitztext zuerst nach /Applications.",
-                        detail: "Das h\u{00E4}lt Anmeldestart, Updates und das Entfernen sauber auf einer App-Kopie.",
-                        tint: BlitztextTheme.warning
-                    )
-                }
-
-                VStack(alignment: .leading, spacing: 12) {
-                    onboardingStep(number: "1", title: "Sprachmodell oder Key", detail: "In den Einstellungen ein lokales Modell laden oder deinen OpenAI API Key speichern.")
-                    onboardingStep(number: "2", title: "Berechtigungen erlauben", detail: "Mikrofon und Bedienungshilfen f\u{00FC}r das Einf\u{00FC}gen freigeben.")
-                    onboardingStep(number: "3", title: "Kürzel halten und sprechen", detail: "Der Text landet direkt im aktiven Textfeld.")
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .card()
-
-                Button {
-                    appState.page = .settings
-                } label: {
-                    Label("Jetzt einrichten", systemImage: "checklist")
-                }
-                .buttonStyle(.filledAction)
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 16)
-
-            Spacer(minLength: 0)
-
-            appFooter
-        }
-    }
-
-    private func onboardingStep(number: String, title: String, detail: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Text(number)
-                .font(.ui(11, .semibold))
-                .foregroundStyle(BlitztextTheme.onTonal)
-                .frame(width: 20, height: 20)
-                .background(Circle().fill(BlitztextTheme.tonal))
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.ui(12, .semibold))
-                Text(detail)
-                    .font(.ui(11.5))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    // MARK: - Settings Page
-
-    private var settingsPage: some View {
-        VStack(spacing: 0) {
-            PageHeader(title: "Einstellungen", onBack: { appState.page = .main }) {
-                settingsQuickAction
-            }
-
-            Divider().opacity(0.5)
-
-            SettingsContentView(appState: appState)
-
-            Spacer(minLength: 0)
-
-            appFooter
-        }
-    }
-
-    @ViewBuilder
-    private var settingsQuickAction: some View {
-        if !appState.accessibilityPermissionGranted {
             Button {
-                appState.requestAccessibilityPermission()
+                NotificationCenter.default.post(name: .chooseAudioFile, object: nil)
             } label: {
-                Label("Rechte", systemImage: "hand.raised")
-            }
-            .buttonStyle(.tonalAction)
-        }
-    }
-
-    // MARK: - Workflow Page
-
-    private var workflowPage: some View {
-        VStack(spacing: 0) {
-            if let workflow = appState.activeWorkflow {
-                PageHeader(
-                    title: appState.displayName(for: workflow.type),
-                    icon: workflow.type.icon,
-                    iconTint: workflow.type.color,
-                    onBack: { appState.resetCurrentWorkflow() }
-                )
-
-                // Ein gemeinsamer Aufnahme-/Verarbeitungs-View für alle Workflows.
-                WorkflowActiveView(workflow: workflow)
-
-                Spacer(minLength: 0)
-
-                appFooter
-            }
-        }
-    }
-
-    // MARK: - Footer
-
-    private var appFooter: some View {
-        HStack(spacing: 6) {
-            // Führt zur Release-Übersicht, nicht auf die Repo-Startseite: Wer
-            // auf die eigene Versionsnummer klickt, will wissen, ob es eine
-            // neuere gibt — und was sich geändert hat.
-            Link(destination: Self.releasesURL) {
-                Text(appVersionLabel)
-                    .font(.ui(11))
-                    .foregroundStyle(isVersionHovered ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
-                    .underline(isVersionHovered)
+                Label("Audiodatei", systemImage: "waveform.badge.plus")
                     .lineLimit(1)
                     .fixedSize()
             }
-            .buttonStyle(.plain)
-            .onHover { hovering in
-                withAnimation(.easeOut(duration: 0.12)) {
-                    isVersionHovered = hovering
-                }
+            .buttonStyle(.glassAction)
+            .help("Sprachmemo oder WhatsApp-Sprachnachricht transkribieren. Du kannst Dateien auch auf das Blitztext-Symbol im Finder ziehen. Aufnahmen mit mehreren Personen wertet \u{201E}Meetings\u{201C} aus.")
+
+            Button {
+                appState.page = .history
+            } label: {
+                Label("Verlauf", systemImage: "clock")
+                    .lineLimit(1)
+                    .fixedSize()
             }
-            .help("Alle Versionen und \u{00C4}nderungen auf GitHub ansehen")
+            .buttonStyle(.glassAction)
 
-            Spacer(minLength: 4)
-
-            if appState.page == .main {
-                if appState.isConfigured {
-                    Button {
-                        appState.presentFileTranscription()
-                    } label: {
-                        Label("Sprachnachricht", systemImage: "waveform.badge.plus")
-                            .lineLimit(1)
-                            .fixedSize()
-                    }
-                    .buttonStyle(.tonalAction)
-                    .help("Sprachmemo, WhatsApp-Sprachnachricht oder Video transkribieren. Dateien gehen auch per Rechtsklick im Finder.")
-                }
-
-                if appState.appSettings.historyLimit > 0 && !appState.transcriptHistory.isEmpty {
-                    Button {
-                        appState.page = .history
-                    } label: {
-                        Label("Verlauf", systemImage: "clock")
-                            .lineLimit(1)
-                            .fixedSize()
-                    }
-                    .buttonStyle(.tonalAction)
-                }
-            }
-
-            Button("Beenden") {
+            Button {
                 NSApplication.shared.terminate(nil)
+            } label: {
+                Text("Beenden")
+                    .font(.ui(12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
             }
-            .font(.ui(12))
-            .foregroundStyle(.secondary)
-            .fixedSize()
-            .buttonStyle(SubtleButtonStyle())
+            .buttonStyle(.subtle)
             .keyboardShortcut("q", modifiers: .command)
         }
         .padding(.horizontal, 16)
@@ -678,91 +601,134 @@ struct MenuBarView: View {
         }
     }
 
-    private static let releasesURL = URL(string: "https://github.com/immodigit/blitztext-app/releases")!
+    private var versionText: String {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let version = (info["CFBundleShortVersionString"] as? String) ?? "?"
+        let build = (info["CFBundleVersion"] as? String) ?? "?"
+        var suffix = Bundle.main.bundleURL.path.hasPrefix("/Applications/") ? "" : ", Dev"
+        #if DEBUG
+        if MacSnapshots.folder != nil { suffix = "" }
+        #endif
+        return "v\(version) (\(build))\(suffix)"
+    }
 
-    private var appVersionLabel: String {
-        if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
-            return "v\(version)"
+    // MARK: - Onboarding
+
+    // MARK: - History Page
+
+    private var historyPage: some View {
+        VStack(spacing: 0) {
+            PageHeader(title: L("Verlauf"), onBack: { appState.page = .main })
+
+            Divider().opacity(0.16)
+
+            HistoryListView(appState: appState)
         }
-        return "Blitztext"
+        .frame(height: 520)
+    }
+
+    // MARK: - More Modes Page
+
+    /// The modes the main page leaves out, in the order of the settings. A page of its own
+    /// like "Verlauf", so the main page never changes its height.
+    private var moreModesPage: some View {
+        VStack(spacing: 0) {
+            PageHeader(title: L("Weitere Modi"), onBack: { appState.page = .main })
+
+            Divider().opacity(0.16)
+
+            FittingScrollView(maxHeight: max(160, appState.popoverHeightLimit - 60)) {
+                VStack(spacing: 0) {
+                    modeRows(appState.mainPageModes.more)
+                }
+                .padding(.vertical, 4)
+                .glassPanel()
+                .padding(16)
+            }
+        }
+    }
+
+    // MARK: - Workflow Page
+
+    private var workflowPage: some View {
+        VStack(spacing: 0) {
+            if let workflow = appState.activeWorkflow {
+                PageHeader(title: appState.displayName(for: workflow.type), onBack: { appState.resetCurrentWorkflow() }) {
+                    Image(systemName: workflow.type.icon)
+                        .font(.ui(12))
+                        .foregroundStyle(.secondary)
+                        .padding(.trailing, 4)
+                }
+
+                Divider().opacity(0.16)
+
+                WorkflowActiveView(workflow: workflow, onStop: { appState.stopCurrentWorkflow() })
+            }
+        }
     }
 }
 
-// MARK: - History Section
+// MARK: - More Modes Row
 
-/// Die letzten Ergebnisse. Ein Tippen kopiert den Text in die Zwischenablage —
-/// Rettung, falls er ins falsche Feld ging; eine Sprachnachricht öffnet ihr
-/// Ergebnisfenster.
-struct HistorySection: View {
-    @Bindable var appState: AppState
-    @State private var copiedID: UUID?
+/// The last row of the mode list: leads to the modes the main page leaves out.
+struct MoreModesRow: View {
+    let count: Int
+    let action: () -> Void
+
+    @State private var isHovered = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(appState.transcriptHistory.enumerated()), id: \.element.id) { index, entry in
-                if index > 0 {
-                    Divider().opacity(0.5).padding(.leading, 40).padding(.trailing, 12)
-                }
-                row(for: entry)
-            }
-        }
-        .padding(.vertical, 4)
-        .card()
-    }
+        Button(action: action) {
+            HStack(alignment: .center, spacing: 12) {
+                Image(systemName: "ellipsis")
+                    .font(.ui(12, .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 26, height: 26)
+                    .background(Circle().fill(BlitztextTheme.inset))
 
-    private func row(for entry: TranscriptHistoryEntry) -> some View {
-        let isCopied = copiedID == entry.id
-        let isVoiceMessage = entry.tapAction == .openVoiceMessage
-        return Button {
-            switch entry.tapAction {
-            case .openVoiceMessage:
-                appState.openVoiceMessageFromHistory(entry)
-            case .copyText:
-                appState.copyHistoryEntry(entry)
-                withAnimation(.easeInOut(duration: 0.2)) { copiedID = entry.id }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        if copiedID == entry.id { copiedID = nil }
-                    }
-                }
-            }
-        } label: {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: isCopied ? "checkmark" : (isVoiceMessage ? "waveform" : entry.type.icon))
-                    .font(.ui(11, .semibold))
-                    .foregroundStyle(isCopied ? Color.green : (isVoiceMessage ? BlitztextTheme.accent : entry.type.color))
-                    .frame(width: 18)
-                    .padding(.top, 1)
-
-                Text(entry.text)
-                    .font(.ui(12))
+                Text("Weitere Modi")
+                    .font(.ui(13.5, .semibold))
                     .foregroundStyle(.primary)
-                    .lineLimit(2)
-                    .truncationMode(.tail)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .lineLimit(1)
 
-                Text(isCopied ? "Kopiert" : MenuBarView.relativeTime(entry.date))
-                    .font(.ui(10.5))
-                    .foregroundStyle(isCopied ? Color.green : Color.secondary)
-                    .fixedSize()
+                Spacer(minLength: 6)
+
+                Text("\(count)")
+                    .font(.ui(12.5))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+
+                Image(systemName: "chevron.right")
+                    .font(.ui(11, .semibold))
+                    .foregroundStyle(.tertiary)
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 9)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(isHovered ? Color.primary.opacity(0.05) : Color.clear)
+            )
+            .padding(.horizontal, 4)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(entry.voiceMessage.map { "Sprachnachricht \u{00F6}ffnen: \($0.fileName)" } ?? "Kopieren")
+        .help(count == 1 ? "Ein weiterer Modus" : "\(count) weitere Modi")
+        .accessibilityLabel("Weitere Modi, \(count)")
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.12)) {
+                isHovered = hovering
+            }
+        }
     }
 }
 
-// MARK: - Workflow Active View (gemeinsam für alle Workflows)
+// MARK: - Active Workflow
 
-/// Ein View für Aufnahme, Verarbeitung, Ergebnis und Fehler — identisches
-/// Verhalten für alle Workflows, Wellenform in der jeweiligen Workflow-Farbe.
-/// Ersetzt die vier zuvor kopierten, fast identischen ActiveViews.
+/// Recording, processing, result and error of the running mode; the same for all modes.
 struct WorkflowActiveView: View {
     let workflow: any Workflow
+    /// Ends the recording through the app state, which notes the field the text goes into.
+    let onStop: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -771,14 +737,14 @@ struct WorkflowActiveView: View {
                 if workflow.isRecording {
                     recordingView
                 } else {
-                    processingStateView
+                    processingView(message: runningMessage, tint: workflow.type.tint)
                 }
 
             case .done(let text):
-                autoPasteView(text: text)
+                autoPasteView(text: text, tint: workflow.type.tint)
 
-            case .error(let msg):
-                errorView(message: msg) {
+            case .error(let message):
+                errorView(message: message) {
                     workflow.reset()
                     workflow.start()
                 }
@@ -788,610 +754,106 @@ struct WorkflowActiveView: View {
         .padding(.bottom, 16)
     }
 
+    /// Plain dictation only shows its message when the model prepares slowly; the AI
+    /// modes say which step runs.
     private var runningMessage: String {
-        if case .running(let message) = workflow.phase, !message.isEmpty {
+        guard case .running(let message) = workflow.phase, !message.isEmpty else {
+            return L("Wird transkribiert \u{2026}")
+        }
+        switch workflow.type {
+        case .tapTalk, .localTapTalk:
+            return message == LocalTranscriptionService.slowPreparationMessage ? message : L("Wird transkribiert \u{2026}")
+        default:
             return message
         }
-        return "Wird verarbeitet \u{2026}"
     }
 
     private var recordingView: some View {
-        VStack(spacing: 16) {
-            Spacer().frame(height: 20)
+        VStack(spacing: 18) {
+            WaveformView(audioLevel: workflow.audioLevel, isRecording: true, accentColor: workflow.type.tint)
+                .frame(height: 44)
+                .padding(.horizontal, 24)
+                .padding(.top, 20)
 
-            WaveformView(
-                audioLevel: workflow.audioLevel,
-                isRecording: true,
-                accentColor: workflow.type.color
-            )
-            .frame(height: 44)
-            .padding(.horizontal, 24)
-
-            // Monochromer Stopp-Knopf
             Button {
-                workflow.stop()
+                onStop()
             } label: {
-                ZStack {
-                    Circle()
-                        .strokeBorder(.primary.opacity(0.2), lineWidth: 1.5)
-                        .frame(width: 44, height: 44)
-                    RoundedRectangle(cornerRadius: 3)
-                        .fill(.primary.opacity(0.7))
-                        .frame(width: 14, height: 14)
-                }
+                Image(systemName: "stop.fill")
+                    .font(.ui(17, .semibold))
+                    .foregroundStyle(BlitztextTheme.onAccent)
+                    .frame(width: 52, height: 52)
+                    .background(SpeechBubbleShape().fill(workflow.type.tint))
+                    .padding(.bottom, 6)
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Aufnahme stoppen")
 
-            Text("Ich h\u{00F6}re zu \u{2026} Klicke zum Stoppen.")
-                .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
-
-            Spacer().frame(height: 8)
-        }
-    }
-
-    private var processingStateView: some View {
-        VStack(spacing: 12) {
-            Spacer().frame(height: 24)
-            ProgressView()
-                .scaleEffect(0.7)
-                .controlSize(.small)
-            Text(runningMessage)
-                .font(.system(size: 11.5))
+            Text("Aufnahme l\u{00E4}uft. Zum Stoppen klicken.")
+                .font(.ui(11.5))
                 .foregroundStyle(.secondary)
-                .lineLimit(nil)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer().frame(height: 24)
+                .padding(.bottom, 8)
         }
     }
 }
 
 // MARK: - Shared Result / Error Views
 
-private func autoPasteView(text: String) -> some View {
-    VStack(spacing: 12) {
-        Spacer().frame(height: 20)
+private func processingView(message: String, tint: Color) -> some View {
+    VStack(spacing: 14) {
+        TypingIndicator(color: tint, dotColor: BlitztextTheme.onAccent, size: 44)
+            .padding(.top, 24)
+            .padding(.bottom, 6)
+        Text(message)
+            .font(.ui(12))
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 20)
+    }
+}
 
-        ZStack {
-            Circle()
-                .fill(Color.green.opacity(0.1))
-                .frame(width: 44, height: 44)
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 24))
-                .foregroundStyle(.green)
-        }
+private func autoPasteView(text: String, tint: Color) -> some View {
+    VStack(spacing: 12) {
+        Image(systemName: "checkmark")
+            .font(.ui(17, .bold))
+            .foregroundStyle(BlitztextTheme.onAccent)
+            .frame(width: 44, height: 44)
+            .background(SpeechBubbleShape().fill(tint))
+            .padding(.top, 20)
+            .padding(.bottom, 6)
 
         Text("Eingef\u{00FC}gt")
-            .font(.system(size: 14, weight: .semibold))
+            .font(.ui(14, .semibold))
             .foregroundStyle(.primary)
 
         Text(text)
-            .font(.system(size: 11))
-            .foregroundStyle(.secondary)
-            .lineLimit(3)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 8)
-
-        Spacer().frame(height: 12)
-    }
-}
-
-// MARK: - File Transcription Content
-
-struct ImproverTextBoxContent: View {
-    @Bindable var appState: AppState
-    @State private var copied = false
-
-    private var isBusy: Bool {
-        switch appState.improverBoxPhase {
-        case .transcribing, .improving: return true
-        default: return false
-        }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            TextEditor(text: $appState.improverInputText)
-                .font(.system(size: 12))
-                .frame(height: 120)
-                .scrollContentBackground(.hidden)
-                .padding(8)
-                .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5))
-                .overlay(alignment: .topLeading) {
-                    if appState.improverInputText.isEmpty {
-                        Text("Text eingeben — oder \u{201E}Diktieren\u{201C} antippen und sprechen.")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.quaternary)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 12)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .disabled(isBusy)
-
-            HStack(spacing: 8) {
-                Button {
-                    appState.toggleImproverDictation()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: appState.improverIsRecording ? "stop.fill" : "mic.fill")
-                            .font(.system(size: 10, weight: .bold))
-                        Text(appState.improverIsRecording ? "Stopp" : "Diktieren")
-                    }
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(appState.improverIsRecording ? .red : .blue)
-                }
-                .buttonStyle(SubtleButtonStyle())
-                .disabled(isBusy)
-
-                Spacer()
-
-                Button {
-                    appState.improveImproverText()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "wand.and.stars")
-                            .font(.system(size: 10, weight: .bold))
-                        Text("Umformen")
-                    }
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.purple)
-                }
-                .buttonStyle(SubtleButtonStyle())
-                .disabled(isBusy || appState.improverIsRecording
-                    || appState.improverInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-
-            switch appState.improverBoxPhase {
-            case .recording:
-                HStack(spacing: 6) {
-                    Image(systemName: "mic.fill").font(.system(size: 10)).foregroundStyle(.red)
-                    Text("Aufnahme läuft – \u{201E}Stopp\u{201C} zum Beenden.")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                }
-            case .transcribing:
-                busyLine("Wird transkribiert \u{2026}")
-            case .improving:
-                busyLine("Text wird umgeformt \u{2026}")
-            case .failed(let message):
-                Text(message).font(.system(size: 11)).foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
-            case .result(let text):
-                resultSection(text: text)
-            case .idle:
-                EmptyView()
-            }
-
-            Text(appState.improverRewriteIsLocal
-                ? "Umformen läuft lokal auf dem Gerät — kein Netzwerk."
-                : "\u{201E}Umformen\u{201C} sendet den Text an OpenAI. Das Diktieren bleibt im lokalen Modus auf dem Gerät.")
-                .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 12)
-        .padding(.bottom, 16)
-    }
-
-    private func busyLine(_ text: String) -> some View {
-        HStack(spacing: 6) {
-            ProgressView().scaleEffect(0.6).controlSize(.small)
-            Text(text).font(.system(size: 11)).foregroundStyle(.secondary)
-        }
-    }
-
-    private func resultSection(text: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Ergebnis")
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(.secondary)
-
-            ScrollView {
-                Text(text)
-                    .font(.system(size: 12))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(maxHeight: 140)
-            .padding(10)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.purple.opacity(0.06)))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.purple.opacity(0.12), lineWidth: 0.5))
-
-            HStack(spacing: 8) {
-                Button {
-                    appState.pasteImproverResult()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.down.doc").font(.system(size: 10, weight: .bold))
-                        Text("Einfügen")
-                    }
-                    .font(.system(size: 12, weight: .medium)).foregroundStyle(.blue)
-                }
-                .buttonStyle(SubtleButtonStyle())
-
-                Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(text, forType: .string)
-                    withAnimation(.easeInOut(duration: 0.2)) { copied = true }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
-                        withAnimation(.easeInOut(duration: 0.2)) { copied = false }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.system(size: 10, weight: .bold))
-                        Text(copied ? "Kopiert" : "Kopieren")
-                    }
-                    .font(.system(size: 12, weight: .medium)).foregroundStyle(copied ? .green : .blue)
-                }
-                .buttonStyle(SubtleButtonStyle())
-
-                Spacer()
-
-                Button("Als Eingabe") {
-                    appState.useImproverResultAsInput()
-                }
-                .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-                .buttonStyle(SubtleButtonStyle())
-            }
-        }
-    }
-}
-
-struct FileTranscriptionContentView: View {
-    @Bindable var appState: AppState
-    @State private var copied = false
-    @State private var savedTxt = false
-    @State private var showingNote = false
-
-    var body: some View {
-        VStack(spacing: 0) {
-            switch appState.fileTranscriptionState {
-            case .idle:
-                idleView
-
-            case .running(let fileName, let progress):
-                VStack(spacing: 12) {
-                    Spacer().frame(height: 24)
-                    if let progress {
-                        VStack(spacing: 6) {
-                            ProgressView(value: progress)
-                                .frame(maxWidth: .infinity)
-                            Text("\(Int(progress * 100)) %")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.horizontal, 24)
-                    } else {
-                        ProgressView()
-                            .scaleEffect(0.7)
-                            .controlSize(.small)
-                    }
-                    Text("Transkribiere \u{201E}\(fileName)\u{201C} \u{2026}")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(progress == nil
-                        ? "Modell wird vorbereitet \u{2026}"
-                        : "Lange Aufnahmen k\u{00F6}nnen etwas dauern.")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
-                    Spacer().frame(height: 24)
-                }
-
-            case .done(let text, let fileName, let savedToFile):
-                resultView(text: text, fileName: fileName, savedToFile: savedToFile)
-
-            case .failed(let message):
-                errorView(message: message) {
-                    appState.presentFileTranscription()
-                }
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 16)
-    }
-
-    private var idleView: some View {
-        VStack(spacing: 12) {
-            Spacer().frame(height: 20)
-            Image(systemName: "waveform.badge.plus")
-                .font(.system(size: 24))
-                .foregroundStyle(.blue)
-            Text("Audiodatei w\u{00E4}hlen")
-                .font(.system(size: 13, weight: .semibold))
-            Button("Datei ausw\u{00E4}hlen") {
-                appState.presentFileTranscription()
-            }
-            .buttonStyle(SubtleButtonStyle())
-            Spacer().frame(height: 12)
-        }
-    }
-
-    private func resultView(text: String, fileName: String, savedToFile: Bool) -> some View {
-        let review = appState.speakerReview
-        let shownText = showingNote ? (noteText ?? "") : text
-
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.green)
-                Text(fileName)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-            .padding(.top, 12)
-
-            if appState.speakerReviewQueue.count > 1, let index = appState.speakerReviewQueueIndex {
-                speakerReviewBatchBar(index: index, total: appState.speakerReviewQueue.count)
-            }
-
-            if let batchNotice = appState.fileBatchNotice {
-                Text(batchNotice)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if appState.speakerModelMissingForLastTranscription {
-                SpeakerModelOfferView(appState: appState)
-            }
-
-            if let notice = appState.speakerRecognitionNotice {
-                Text(notice)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if let review {
-                ScrollView {
-                    SpeakerReviewSection(appState: appState, review: review)
-                }
-                .frame(maxHeight: review.pendingSpeakers.isEmpty ? 150 : 330)
-                .fixedSize(horizontal: false, vertical: true)
-
-                Picker("", selection: $showingNote) {
-                    Text("Transkript").tag(false)
-                    Text("Gesprächsnotiz").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-            }
-
-            if showingNote {
-                noteView
-            } else {
-                ScrollView {
-                    Text(text)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.primary)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxHeight: review == nil ? 220 : 180)
-                .padding(10)
-                .background(
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(Color.primary.opacity(0.04))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
-                )
-            }
-
-            HStack(spacing: 8) {
-                Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(shownText, forType: .string)
-                    withAnimation(.easeInOut(duration: 0.2)) { copied = true }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
-                        withAnimation(.easeInOut(duration: 0.2)) { copied = false }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 10, weight: .bold))
-                        Text(copied ? "Kopiert" : "Kopieren")
-                    }
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(copied ? .green : .blue)
-                }
-                .buttonStyle(SubtleButtonStyle())
-                .disabled(shownText.isEmpty)
-
-                if showingNote {
-                    EmptyView()
-                } else if savedToFile {
-                    HStack(spacing: 4) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 10, weight: .bold))
-                        Text(".txt gespeichert")
-                    }
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.green)
-                } else {
-                    Button {
-                        appState.saveTranscriptAsTextFile()
-                        withAnimation(.easeInOut(duration: 0.2)) { savedTxt = true }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
-                            withAnimation(.easeInOut(duration: 0.2)) { savedTxt = false }
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: savedTxt ? "checkmark" : "arrow.down.doc")
-                                .font(.system(size: 10, weight: .bold))
-                            Text(savedTxt ? "Gespeichert" : "Als .txt")
-                        }
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(savedTxt ? .green : .blue)
-                    }
-                    .buttonStyle(SubtleButtonStyle())
-                }
-
-                Spacer()
-
-                Button("Weitere Datei") {
-                    appState.presentFileTranscription()
-                }
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
-                .buttonStyle(SubtleButtonStyle())
-            }
-
-            if appState.webhookSettings.isEnabled,
-               appState.lastVoiceMessagePayload != nil || appState.fileWebhookState != .idle {
-                WebhookDeliveryRow(
-                    state: appState.fileWebhookState,
-                    canSend: appState.lastVoiceMessagePayload != nil,
-                    send: appState.sendVoiceMessageToWebhook
-                )
-            }
-        }
-        .onChange(of: appState.speakerReview == nil) { _, noReview in
-            if noReview { showingNote = false }
-        }
-    }
-
-    /// Stapel: jede Aufnahme mit offenen Stimmen einzeln zuordnen.
-    private func speakerReviewBatchBar(index: Int, total: Int) -> some View {
-        HStack(spacing: 8) {
-            Button {
-                showingNote = false
-                appState.showPreviousSpeakerReview()
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 11, weight: .semibold))
-            }
-            .buttonStyle(SubtleButtonStyle())
-            .disabled(!appState.canShowPreviousSpeakerReview)
-            .help("Vorherige Aufnahme")
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Aufnahme \(index + 1) von \(total)")
-                    .font(.system(size: 11.5, weight: .semibold))
-                Text("Stimmen je Aufnahme zuordnen. Benannte Stimmen erkennt Blitztext in den nächsten wieder.")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 4)
-
-            Button {
-                showingNote = false
-                appState.showNextSpeakerReview()
-            } label: {
-                HStack(spacing: 3) {
-                    Text("Nächste")
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                }
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.blue)
-            }
-            .buttonStyle(SubtleButtonStyle())
-            .disabled(!appState.canShowNextSpeakerReview)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.blue.opacity(0.06)))
-    }
-
-    private var noteText: String? {
-        if case let .done(note) = appState.conversationNote { return note }
-        return nil
-    }
-
-    @ViewBuilder
-    private var noteView: some View {
-        switch appState.conversationNote {
-        case .idle:
-            VStack(spacing: 8) {
-                Text("Fasst zusammen, was jede Person gesagt hat, plus Vereinbarungen und nächste Schritte.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let review = appState.speakerReview, !review.pendingSpeakers.isEmpty {
-                    Text("Tipp: Erst die offenen Stimmen benennen — sonst steht „Sprecher B“ in der Notiz.")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.orange)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Button("Gesprächsnotiz erstellen") {
-                    appState.createConversationNote()
-                }
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.blue)
-                .buttonStyle(SubtleButtonStyle())
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-
-        case .running:
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Notiz wird erstellt …")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 16)
-
-        case let .done(note):
-            ScrollView {
-                Text(note)
-                    .font(.system(size: 12))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(maxHeight: 220)
-            .padding(10)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
-
-        case let .failed(message):
-            VStack(spacing: 8) {
-                Text(message)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.orange)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button("Nochmal versuchen") {
-                    appState.createConversationNote()
-                }
-                .font(.system(size: 12, weight: .medium))
-                .buttonStyle(SubtleButtonStyle())
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-        }
+            .font(.ui(12))
+            .foregroundStyle(.primary)
+            .lineLimit(4)
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(MessageBubbleShape(radius: 16).fill(tint.opacity(0.14)))
+            .padding(.leading, 32)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.bottom, 8)
     }
 }
 
 private func errorView(message: String, onRetry: @escaping () -> Void) -> some View {
-    VStack(spacing: 10) {
-        Spacer().frame(height: 16)
-
-        ZStack {
-            Circle()
-                .fill(Color.orange.opacity(0.1))
-                .frame(width: 40, height: 40)
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 18))
-                .foregroundStyle(.orange)
-        }
+    VStack(spacing: 12) {
+        Image(systemName: "exclamationmark")
+            .font(.ui(17, .bold))
+            .foregroundStyle(BlitztextTheme.danger)
+            .frame(width: 44, height: 44)
+            .background(SpeechBubbleShape().fill(BlitztextTheme.danger.opacity(0.14)))
+            .padding(.top, 16)
+            .padding(.bottom, 6)
 
         Text(message)
-            .font(.system(size: 11.5))
+            .font(.ui(12))
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
             .lineLimit(nil)
@@ -1400,84 +862,182 @@ private func errorView(message: String, onRetry: @escaping () -> Void) -> some V
 
         Button(action: onRetry) {
             Text("Nochmal versuchen")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
-                .background(
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(Color.primary.opacity(0.06))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                )
         }
-        .buttonStyle(SubtleButtonStyle())
-
-        Spacer().frame(height: 4)
+        .buttonStyle(.filledAction)
+        .padding(.top, 4)
     }
 }
 
-/// Übergabe der Sprachnachricht an den Webhook: Knopf, Fortschritt oder Ergebnis.
-private struct WebhookDeliveryRow: View {
-    let state: WebhookDeliveryState
-    let canSend: Bool
-    let send: () -> Void
+/// The speech model choice on the main page: the chosen model, and on a click every model
+/// with bars for accuracy and speed and a star on the one recommended for this Mac. A plain
+/// pop-up menu cannot draw bars, so the list opens inside the card.
+struct SpeechModelMenu: View {
+    let options: [LocalTranscriptionModel]
+    let selected: String
+    var disabled = false
+    let select: (String) -> Void
+
+    /// Snapshots draw the list open.
+    static var debugStartsOpen = false
+    @State private var isOpen = SpeechModelMenu.debugStartsOpen
+
+    private static let barWidth: CGFloat = 46
+
+    private var selectedModel: LocalTranscriptionModel? {
+        options.first { $0.id == LocalTranscriptionService.normalizedModelName(selected) }
+    }
 
     var body: some View {
-        switch state {
-        case .idle:
-            if canSend {
-                Button(action: send) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "paperplane")
-                            .font(.system(size: 10, weight: .bold))
-                        Text("An Webhook senden")
-                    }
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.blue)
-                }
-                .buttonStyle(SubtleButtonStyle())
-            }
-
-        case .sending:
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.small)
-                Text("Wird an den Webhook gesendet …")
-            }
-            .font(.system(size: 11.5))
-            .foregroundStyle(.secondary)
-
-        case .sent:
-            HStack(spacing: 4) {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 10, weight: .bold))
-                Text("An den Webhook übergeben")
-            }
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(.green)
-
-        case .failed(let message):
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .top, spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.orange)
-                    Text(message)
-                        .font(.system(size: 10.5))
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) { isOpen.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    Text("Modell")
+                        .font(.ui(12))
                         .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(selectedModel?.displayName ?? LocalTranscriptionModel.displayName(for: selected))
+                        .font(.ui(12, .medium))
+                        .lineLimit(1)
+                    if selectedModel?.isRecommended == true {
+                        recommendationStar
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: isOpen ? "chevron.up" : "chevron.down")
+                        .font(.ui(10, .semibold))
+                        .foregroundStyle(.secondary)
                 }
-                if canSend {
-                    Button("Erneut senden", action: send)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.blue)
-                        .buttonStyle(SubtleButtonStyle())
-                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(BlitztextTheme.inset, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .contentShape(Rectangle())
             }
-            .padding(8)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.09)))
+            .buttonStyle(.plain)
+            .disabled(disabled)
+            .accessibilityLabel("Modell: \(selectedModel?.displayName ?? selected)")
+            .accessibilityHint(isOpen ? "Liste schlie\u{00DF}en" : "Alle Modelle zeigen")
+
+            if isOpen && !disabled {
+                list
+            }
         }
+    }
+
+    private var list: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 10) {
+                Spacer(minLength: 0)
+                columnTitle(L("Genauigkeit"))
+                columnTitle(L("Tempo"))
+            }
+            .padding(.horizontal, 8)
+
+            ForEach(options) { model in
+                row(model)
+            }
+
+            if options.contains(where: { $0.id != ParakeetTranscriber.modelName }) {
+                Text(SpeechModelRecommendation.meetingNote)
+                    .font(.ui(10.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 8)
+                    .padding(.top, 6)
+            }
+        }
+    }
+
+    private func columnTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.ui(9.5))
+            .foregroundStyle(.secondary)
+            .frame(width: Self.barWidth, alignment: .leading)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+    }
+
+    private func row(_ model: LocalTranscriptionModel) -> some View {
+        let isSelected = model.id == LocalTranscriptionService.normalizedModelName(selected)
+        let rating = model.rating
+        return Button {
+            select(model.id)
+            withAnimation(.easeInOut(duration: 0.15)) { isOpen = false }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark")
+                    .font(.ui(10, .bold))
+                    .foregroundStyle(BlitztextTheme.accent)
+                    .opacity(isSelected ? 1 : 0)
+                    .frame(width: 12)
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 5) {
+                        Text(model.displayName)
+                            .font(.ui(12, isSelected ? .semibold : .regular))
+                            .lineLimit(1)
+                        if model.isRecommended {
+                            recommendationStar
+                        }
+                    }
+                    if let note = note(for: model) {
+                        Text(note)
+                            .font(.ui(10))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 4)
+                bar(rating?.accuracy)
+                bar(rating?.speed)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(isSelected ? BlitztextTheme.tonal : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText(model, rating: rating))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func note(for model: LocalTranscriptionModel) -> String? {
+        switch (model.isRecommended, model.isInstalled) {
+        case (true, true): return SpeechModelRecommendation.label
+        case (true, false): return L("\(SpeechModelRecommendation.label), nicht installiert")
+        case (false, false): return L("Nicht installiert")
+        case (false, true): return nil
+        }
+    }
+
+    private var recommendationStar: some View {
+        Image(systemName: "star.fill")
+            .font(.ui(9.5))
+            .foregroundStyle(BlitztextTheme.accent)
+            .help(SpeechModelRecommendation.label)
+            .accessibilityLabel(SpeechModelRecommendation.label)
+    }
+
+    @ViewBuilder
+    private func bar(_ value: Double?) -> some View {
+        ZStack(alignment: .leading) {
+            Capsule().fill(BlitztextTheme.inset)
+            if let value {
+                Capsule()
+                    .fill(BlitztextTheme.accent)
+                    .frame(width: Self.barWidth * min(max(value, 0), 1))
+            }
+        }
+        .frame(width: Self.barWidth, height: 4)
+    }
+
+    private func accessibilityText(_ model: LocalTranscriptionModel, rating: LocalModelRating?) -> String {
+        var parts = [model.displayName]
+        if let note = note(for: model) { parts.append(note) }
+        if let rating {
+            parts.append(L("Genauigkeit \(Int((rating.accuracy * 10).rounded())) von 10"))
+            parts.append(L("Tempo \(Int((rating.speed * 10).rounded())) von 10"))
+        }
+        return parts.joined(separator: ", ")
     }
 }
