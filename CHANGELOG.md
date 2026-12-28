@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.1.0](https://github.com/immodigit/blitztext-app/compare/v2.0.0...v2.1.0) (2026-12-28)
+
+
+### Features
+
+* **dateien:** immer nach Personen trennen, Fortschritt in Prozent ([4a0154d](https://github.com/immodigit/blitztext-app/commit/4a0154d3fd9c611ab3e07fdb39eb5b30c4bc97df))
+* **freigaben:** App direkt in die Liste der Systemeinstellungen ziehen ([49179c7](https://github.com/immodigit/blitztext-app/commit/49179c718ef754c2054ed524f3175521af061a93))
+
 ## [2.0.0](https://github.com/immodigit/blitztext-app/compare/v1.9.1...v2.0.0) (2026-12-27)
 
 

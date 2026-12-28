@@ -6,7 +6,7 @@ include:
 
 settings:
   base:
-    MARKETING_VERSION: "2.0.0" # x-release-please-version
+    MARKETING_VERSION: "2.1.0" # x-release-please-version
     # Leer mit Absicht: Mit Feed und Schlüssel des Originals würde Sparkle den Fork durch das
     # Original ersetzen. Neue Versionen kommen über Homebrew.
     SPARKLE_FEED_URL: ""
