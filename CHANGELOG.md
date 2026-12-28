@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.2.0](https://github.com/immodigit/blitztext-app/compare/v2.1.0...v2.2.0) (2026-12-28)
+
+
+### Features
+
+* **dateien:** Stimmen je Datei zuordnen, auch nach einem Neustart, .txt und .srt wählbar ([5e465e6](https://github.com/immodigit/blitztext-app/commit/5e465e67b76df84905ae9d9dde9564cfd7519d11))
+
 ## [2.1.0](https://github.com/immodigit/blitztext-app/compare/v2.0.0...v2.1.0) (2026-12-28)
 
 
