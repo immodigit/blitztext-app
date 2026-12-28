@@ -133,6 +133,8 @@ struct MenuBarView: View {
                     )
                 }
 
+                FileReviewNotices(appState: appState)
+
                 ForEach(appState.unfinishedRecordings) { item in
                     NoticeRow(
                         icon: "waveform.badge.exclamationmark",

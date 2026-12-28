@@ -26,20 +26,23 @@ enum ForkDelivery {
 
         // Zeitstempel je Wort liefert nur Parakeet; ohne gibt es Text ohne Untertitel.
         var cues: [SubtitleCue] = []
-        if ParakeetTranscriber.isInstalled,
+        if sends || ForkSettings.shared.textFiles.subtitles, ParakeetTranscriber.isInstalled,
            let words = try? await ParakeetTranscriber.shared.transcribeWords(audioURL: wav, language: language) {
             cues = SubtitleCueBuilder.cues(from: words)
         }
-        await fileFinished(source: source, text: text, cues: cues, language: language, meetingID: nil)
+        await fileFinished(source: source, text: text, cues: cues, language: language)
     }
 
     /// Legt Text und Untertitel neben die Quelle und schickt sie an den Webhook, je nach Einstellung.
-    static func fileFinished(source: URL, text: String, cues: [SubtitleCue], language: String, meetingID: UUID?) async {
+    static func fileFinished(source: URL, text: String, cues: [SubtitleCue], language: String) async {
         if AudioFileQueue.shared.writesFiles(for: source) {
-            let textFile = write(text, nextTo: source, ext: "txt")
-            AudioFileQueue.shared.written(textFile)
-            if let textFile, let meetingID { textFiles[meetingID] = (textFile, text) }
-            if !cues.isEmpty { AudioFileQueue.shared.written(write(SubtitleFormatter.srt(from: cues), nextTo: source, ext: "srt")) }
+            let formats = ForkSettings.shared.textFiles.extensions(hasTimes: !cues.isEmpty)
+            if formats.contains("txt") {
+                AudioFileQueue.shared.written(write(text, nextTo: source, ext: "txt"), text: text)
+            }
+            if formats.contains("srt") {
+                AudioFileQueue.shared.written(write(SubtitleFormatter.srt(from: cues), nextTo: source, ext: "srt"))
+            }
         }
         if ForkSettings.shared.webhook.sendsAutomatically(.voiceMessage) {
             let metadata = await AudioMetadataReader.read(from: source)
@@ -51,17 +54,14 @@ enum ForkDelivery {
         }
     }
 
-    /// Die .txt je Gespräch aus dieser Sitzung und was darin steht.
-    private static var textFiles: [UUID: (url: URL, content: String)] = [:]
-
-    /// Eine Stimme hat einen Namen bekommen: Er steht dann auch in der .txt.
+    /// Eine Stimme hat einen Namen bekommen: Er steht dann auch in der .txt, auch nach einem Neustart.
     static func namesChanged(in record: MeetingRecord) {
-        guard let file = textFiles[record.id], FileEvaluation.isConversation(record) else { return }
+        let jobs = AudioFileQueue.shared.jobs
+        guard let job = jobs.conversation(record.id), let file = job.textFile, FileEvaluation.isConversation(record) else { return }
         let text = FileEvaluation.text(of: record)
-        guard text != file.content,
-              FileEvaluation.mayRewrite(onDisk: try? String(contentsOf: file.url, encoding: .utf8), written: file.content),
-              (try? text.write(to: file.url, atomically: true, encoding: .utf8)) != nil else { return }
-        textFiles[record.id] = (file.url, text)
+        guard job.mayRewrite(onDisk: try? String(contentsOf: file, encoding: .utf8)),
+              (try? text.write(to: file, atomically: true, encoding: .utf8)) != nil else { return }
+        jobs.update(job.id) { $0.wrote(text, to: file) }
     }
 
     private static func deliver(_ payload: WebhookPayload) async {

@@ -73,6 +73,7 @@ struct MeetingView: View {
                         processing(step)
                     case .showing(let id):
                         if let record = meeting.store.meeting(id: id) {
+                            FileReviewBar(appState: appState, meetingID: id)
                             result(record)
                         } else {
                             archive
@@ -84,6 +85,8 @@ struct MeetingView: View {
                 }
                 .padding(16)
             }
+            // Fork: Jede Datei beginnt oben und mit leerem Namensfeld.
+            .id(AudioFileQueue.shared.shownID)
         }
         .frame(height: height)
         .confirmationDialog(
@@ -332,7 +335,7 @@ struct MeetingView: View {
                                     .font(.ui(12.5, .medium))
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
-                                Text(record.status == .done ? record.overview : L("Noch nicht ausgewertet, klicken zum Auswerten"))
+                                Text(record.status == .done ? record.overview + MeetingVoices.shared.openHint(for: record.id) : L("Noch nicht ausgewertet, klicken zum Auswerten"))
                                     .font(.ui(11))
                                     .foregroundStyle(.secondary)
                             }

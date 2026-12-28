@@ -1422,6 +1422,7 @@ final class AppState {
     func closeLocalDataForCleanup() {
         meeting.stopForCleanup()
         history.closeForCleanup()
+        AudioFileQueue.shared.jobs.closeForCleanup()
         unfinishedRecordings = []
         // A file still being converted for a meeting or the audio file page writes an
         // unencrypted copy to the temporary folder. The sweep at launch would take it, but

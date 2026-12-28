@@ -34,3 +34,4 @@ targets:
       - path: Fork/PermissionHelper.swift
       - path: Fork/FileEvaluation.swift
       - path: Fork/EvaluationProgress.swift
+      - path: Fork/FileJobs.swift

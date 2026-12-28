@@ -45,6 +45,10 @@ final class MeetingVoices {
     init(store: VoiceProfileStore = .shared) {
         self.store = store
         removeExpired()
+        // Alle auf einmal: Listen zeigen, wo noch Namen fehlen, ohne jedes Mal die Platte zu lesen.
+        for folder in Self.pendingFolders() {
+            if let id = UUID(uuidString: folder.lastPathComponent) { voices[id] = Self.load(id) }
+        }
     }
 
     var isActive: Bool { ForkSettings.shared.recognizesVoices && isModelInstalled }
@@ -133,11 +137,19 @@ final class MeetingVoices {
     // MARK: - Nachträglich benennen
 
     func voices(for meetingID: UUID) -> [Voice] {
-        voices[meetingID] ?? Self.load(meetingID)
+        voices[meetingID] ?? []
     }
 
-    func open(for meetingID: UUID) -> [Voice] {
-        voices(for: meetingID).filter { $0.profileID == nil }
+    /// Wie viele Stimmen noch keinen Namen haben. Nur, was `MeetingVoicesSection` auch zeigt.
+    func openCount(for meetingID: UUID) -> Int {
+        guard ForkSettings.shared.recognizesVoices, isModelInstalled else { return 0 }
+        return voices(for: meetingID).filter { $0.profileID.flatMap(store.profile) == nil }.count
+    }
+
+    /// Für die Liste „Meetings“: „ · 2 Stimmen ohne Namen“.
+    func openHint(for meetingID: UUID) -> String {
+        let open = openCount(for: meetingID)
+        return open == 0 ? "" : " \u{00B7} " + FileReview.voices(open)
     }
 
     /// Klingt ähnlich, aber nicht sicher genug für einen Namen im Protokoll. Auch ein
@@ -251,11 +263,14 @@ final class MeetingVoices {
         }
     }
 
-    private func removeExpired() {
-        let folders = (try? FileManager.default.contentsOfDirectory(
+    private static func pendingFolders() -> [URL] {
+        (try? FileManager.default.contentsOfDirectory(
             at: VoicePaths.pendingDirectoryURL, includingPropertiesForKeys: [.creationDateKey]
         )) ?? []
-        for folder in folders {
+    }
+
+    private func removeExpired() {
+        for folder in Self.pendingFolders() {
             let created = (try? folder.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? Date()
             if Date().timeIntervalSince(created) > Self.keepFor { try? FileManager.default.removeItem(at: folder) }
         }

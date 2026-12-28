@@ -17,6 +17,7 @@ struct AudioFileView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
+                    FileReviewBar(appState: appState)
                     fileRow
 
                     switch controller.phase {
@@ -59,6 +60,8 @@ struct AudioFileView: View {
                 }
                 .padding(16)
             }
+            // Fork: Jede Datei beginnt oben und mit leerem Namensfeld.
+            .id(AudioFileQueue.shared.shownID)
 
             Divider().opacity(0.16)
 

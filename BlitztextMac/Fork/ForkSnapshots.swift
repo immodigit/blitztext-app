@@ -35,6 +35,7 @@ enum ForkSnapshots {
             ("fork-meeting", AnyView(ForkMeetingExtras(meeting: meeting, record: record, service: voices))),
             ("fork-voices", AnyView(VoiceProfilesSettingsSection(service: voices))),
             ("fork-webhook", AnyView(WebhookSettingsSection())),
+            ("fork-textfiles", AnyView(TextFilesSettingsSection())),
             ("fork-permission", AnyView(permissionHelper(hasProtectionOverride: false))),
             ("fork-permission-27-3", AnyView(permissionHelper(hasProtectionOverride: true))),
             ("fork-permission-done", AnyView(permissionHelper(hasProtectionOverride: false, isDone: true))),
@@ -53,7 +54,7 @@ enum ForkSnapshots {
             appState.page = before
         }
         let url = URL(fileURLWithPath: "/tmp/Gespräch mit Hausverwaltung.m4a")
-        let job = AudioFileQueue.Job(url: url, writesFiles: true)
+        let job = FileJob(url: url, writesFiles: true)
         AudioFileQueue.shared.preview(current: job, waiting: [job, job])
         FileProgress.shared.preview(0.427)
         appState.meeting.preview(.processing("Stimmen werden erkannt ..."))
@@ -74,8 +75,43 @@ enum ForkSnapshots {
         AudioFileQueue.shared.preview(current: nil)
         appState.audioFile.showSingleVoice(record, text: "Ich bin um drei da.", fileName: url.lastPathComponent, appState: appState)
         capture(AnyView(MenuBarView(appState: appState)), "fork-file-single")
-        AudioFileQueue.shared.preview(current: nil, notSeparated: (job, FileEvaluation.plainReason(blocker: nil, isRecordingMeeting: true) ?? ""))
+        var plain = job
+        plain.state = .done
+        plain.note = FileEvaluation.plainReason(blocker: nil, isRecordingMeeting: true)
+        AudioFileQueue.shared.preview(current: nil, review: [plain])
         capture(AnyView(MenuBarView(appState: appState)), "fork-file-plain")
+
+        // Drei Dateien nacheinander durchgehen, und was davon auf der Hauptseite offen bleibt.
+        var conversation = MeetingRecord(id: UUID(), createdAt: Date(), title: "Gespräch mit Hausverwaltung", duration: 1260, status: .done)
+        conversation.turns = [
+            MeetingTurn(speaker: 1, start: 0, text: "Wir gehen heute die offenen Punkte durch."),
+            MeetingTurn(speaker: 2, start: 20, text: "Der erste Punkt ist erledigt."),
+        ]
+        appState.meeting.store.upsert(conversation)
+        defer { appState.meeting.store.delete(id: conversation.id) }
+        MeetingVoices.shared.preview([
+            .init(speaker: 2, vector: nil, samples: [.init(file: "a.wav", start: 20, quote: "Der erste Punkt ist erledigt.")]),
+        ], for: conversation.id)
+        MeetingVoices.shared.preview([
+            .init(speaker: 1, vector: nil, samples: [.init(file: "b.wav", start: 0, quote: "Ich bin um drei da.")]),
+        ], for: record.id)
+        var first = job, second = FileJob(url: URL(fileURLWithPath: "/tmp/Sprachnachricht.opus"), writesFiles: true)
+        var third = FileJob(url: URL(fileURLWithPath: "/tmp/Besichtigung.m4a"), writesFiles: true)
+        first.state = .done; first.meetingID = conversation.id
+        second.state = .done; second.singleVoice = record
+        third.state = .failed; third.note = "Die Datei lässt sich nicht lesen."
+        let queue = AudioFileQueue.shared
+        queue.preview(current: nil, review: [first, second, third], stored: [FileJob(url: URL(fileURLWithPath: "/tmp/Notartermin.m4a"), writesFiles: true)])
+        for (item, name) in [(first, "fork-review-1"), (second, "fork-review-2"), (third, "fork-review-3")] {
+            queue.show(item.id, appState)
+            capture(AnyView(MenuBarView(appState: appState)), name)
+        }
+        appState.meeting.preview(.idle)
+        appState.page = .main
+        capture(AnyView(MenuBarView(appState: appState)), "fork-review-main")
+        appState.meetingEntry = .archive
+        appState.page = .meeting
+        capture(AnyView(MenuBarView(appState: appState)), "fork-review-meetings")
     }
 
     private static func menuBar(_ percent: String?) -> NSImage? {

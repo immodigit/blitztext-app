@@ -660,6 +660,8 @@ struct CustomizeSettingsView: View {
 
             LaunchAtLoginSection()
 
+            TextFilesSettingsSection()
+
             WebhookSettingsSection()
 
             AboutBlitztextSection(appState: appState)
