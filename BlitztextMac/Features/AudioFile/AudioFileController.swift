@@ -128,6 +128,19 @@ final class AudioFileController {
         finish(text, mode: .tapTalk, appState: appState)
     }
 
+    /// Fork: ein früheres Ergebnis noch einmal zeigen (`AudioFileQueue`), ohne Zwischenablage und Verlauf.
+    func reopen(_ text: String, fileName: String, singleVoice: MeetingRecord?) {
+        task?.cancel()
+        self.fileName = fileName
+        duration = singleVoice?.duration ?? 0
+        transcript = text
+        self.text = text
+        mode = .tapTalk
+        copied = false
+        self.singleVoice = singleVoice
+        phase = .done
+    }
+
     /// Für `AudioFileQueue`: erst fertig, wenn auch Dateien und Webhook erledigt sind.
     func transcribeAndWait(_ url: URL, appState: AppState) async {
         transcribe(url, appState: appState)

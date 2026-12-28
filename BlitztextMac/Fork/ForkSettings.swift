@@ -13,11 +13,14 @@ final class ForkSettings {
         var webhook: WebhookSettings
         var recognizesVoices: Bool
         var playsRecordingSounds: Bool
+        /// Optional: Vor 2.2 gab es das Feld nicht, die übrigen Einstellungen müssen lesbar bleiben.
+        var textFiles: TextFileFormats?
     }
 
     var webhook: WebhookSettings { didSet { save() } }
     var recognizesVoices: Bool { didSet { save() } }
     var playsRecordingSounds: Bool { didSet { save() } }
+    var textFiles: TextFileFormats { didSet { save() } }
 
     /// Warum der letzte automatische Versand scheiterte, für die Einstellungen.
     var lastWebhookFailure: String?
@@ -32,12 +35,15 @@ final class ForkSettings {
         webhook = stored.webhook
         recognizesVoices = stored.recognizesVoices
         playsRecordingSounds = stored.playsRecordingSounds
+        textFiles = stored.textFiles ?? TextFileFormats()
         save()
     }
 
     private func save() {
         guard !AppState.isToolRun else { return }
-        let stored = Stored(webhook: webhook, recognizesVoices: recognizesVoices, playsRecordingSounds: playsRecordingSounds)
+        let stored = Stored(
+            webhook: webhook, recognizesVoices: recognizesVoices, playsRecordingSounds: playsRecordingSounds, textFiles: textFiles
+        )
         if let data = try? JSONEncoder().encode(stored) { defaults.set(data, forKey: Self.key) }
     }
 

@@ -133,8 +133,8 @@ struct NotSeparatedNote: View {
     let appState: AppState
 
     var body: some View {
-        if let (job, reason) = AudioFileQueue.shared.notSeparated, !AudioFileQueue.shared.isRunning,
-           job.url.lastPathComponent == appState.audioFile.fileName {
+        if let job = AudioFileQueue.shared.shown, job.state == .done, let reason = job.note, !AudioFileQueue.shared.isRunning,
+           job.name == appState.audioFile.fileName {
             VStack(alignment: .leading, spacing: 8) {
                 Label { Text(verbatim: "Nicht nach Personen getrennt. \(reason)") } icon: { Image(systemName: "person.2.slash") }
                     .font(.ui(11.5)).foregroundStyle(.secondary)

@@ -19,7 +19,9 @@ struct ForkMeetingExtras: View {
                         .glassPanel()
                 }
             }
-            MeetingVoicesSection(meeting: meeting, record: record, service: service)
+            if !AudioFileQueue.shared.isReviewing(record.id) {
+                MeetingVoicesSection(meeting: meeting, record: record, service: service)
+            }
             MeetingWebhookButton(record: record)
         }
     }

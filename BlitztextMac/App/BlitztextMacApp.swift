@@ -562,7 +562,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             default:
                 // Keep a running file transcription visible for the next opening.
                 if appState.page == .audioFile, appState.audioFile.isWorking { break }
-                if appState.page == .meeting, AudioFileQueue.shared.isRunning { break }
+                if AudioFileQueue.shared.keepsPage(appState.page) { break }
                 appState.page = .main
             }
         }

@@ -36,3 +36,18 @@ enum FileEvaluation {
     /// Nach dem Benennen einer Stimme zieht die .txt nach, außer der Nutzer hat sie geändert.
     static func mayRewrite(onDisk: String?, written: String) -> Bool { onDisk == written }
 }
+
+/// Was neben eine Datei aus dem Finder gelegt wird. Anfangs beides, wie bisher.
+struct TextFileFormats: Codable, Equatable {
+    var text = true
+    var subtitles = true
+
+    static let textHelp = "Zum Lesen, Weiterschicken und für ChatGPT oder Claude. Bei Gesprächen steht der Name vor jedem Beitrag. Ohne Zeiten."
+    static let subtitlesHelp = "Zum Einblenden im Video, etwa in YouTube, CapCut oder VLC, und zum Wiederfinden einer Stelle. Jede Zeile hat Anfang und Ende. Ohne Namen, nur mit Parakeet."
+    static let noneHelp = "Beides aus: Das Ergebnis steht nur in Blitztext, neben der Aufnahme entsteht keine Datei."
+
+    /// Die Endungen, die geschrieben werden.
+    func extensions(hasTimes: Bool) -> [String] {
+        (text ? ["txt"] : []) + (subtitles && hasTimes ? ["srt"] : [])
+    }
+}

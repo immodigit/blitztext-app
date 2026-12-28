@@ -60,6 +60,22 @@ final class ForkFileEvaluationTests: XCTestCase {
         XCTAssertFalse(FileEvaluation.mayRewrite(onDisk: nil, written: "Person 1: Hallo."))
     }
 
+    // MARK: .txt und .srt
+
+    func testBothFilesUntilTheUserChooses() {
+        XCTAssertEqual(TextFileFormats().extensions(hasTimes: true), ["txt", "srt"])
+    }
+
+    func testEachFileCanBeSwitchedOffOnItsOwn() {
+        XCTAssertEqual(TextFileFormats(text: true, subtitles: false).extensions(hasTimes: true), ["txt"])
+        XCTAssertEqual(TextFileFormats(text: false, subtitles: true).extensions(hasTimes: true), ["srt"])
+        XCTAssertEqual(TextFileFormats(text: false, subtitles: false).extensions(hasTimes: true), [])
+    }
+
+    func testNoSubtitlesWithoutTimes() {
+        XCTAssertEqual(TextFileFormats().extensions(hasTimes: false), ["txt"])
+    }
+
     // MARK: Fortschritt
 
     private let hour: TimeInterval = 3600
